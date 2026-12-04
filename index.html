@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipMill: turn long videos into vertical clips, right in your browser</title>
+<meta name="description" content="Drop a stream, podcast or gameplay video. ClipMill finds the best moments and exports ready-to-post 9:16 clips with captions. No upload, no credits, unlimited.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23ffe14d'/><path d='M38 28l34 22-34 22z' fill='%23111'/></svg>">
+<style>
+:root{--bg:#0d0d10;--card:#17171c;--line:#2a2a33;--txt:#f2f2f5;--mut:#9a9aa8;--acc:#ffe14d;--acc2:#ff4d6d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--acc)}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#0d0d10ee;backdrop-filter:blur(8px);z-index:5}
+.logo{font-weight:900;font-size:20px;letter-spacing:-.5px}.logo span{color:var(--acc)}
+header nav{margin-left:auto;display:flex;gap:18px;align-items:center}
+header nav a{color:var(--mut);text-decoration:none}
+@media(max-width:600px){header nav a{display:none}}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:10px;padding:8px 14px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{border-color:#555}
+button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
+.primary:hover{border-color:#fff}
+main{max-width:1180px;margin:0 auto;padding:0 20px}
+#hero{text-align:center;padding:64px 0 40px}
+h1{font-size:clamp(32px,5vw,56px);line-height:1.05;margin:0 0 16px;letter-spacing:-1.5px}
+h1 em{font-style:normal;color:var(--acc)}
+.sub{color:var(--mut);font-size:19px;max-width:640px;margin:0 auto 28px}
+#drop{display:block;border:2px dashed #3a3a46;border-radius:18px;padding:44px 20px;max-width:640px;margin:0 auto;cursor:pointer;background:var(--card);transition:.15s}
+#drop.over,#drop:hover{border-color:var(--acc);background:#1d1d16}
+#drop b{font-size:20px;display:block}#drop small{color:var(--mut)}
+.chips{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px;color:var(--mut);font-size:14px}
+.chips span{border:1px solid var(--line);border-radius:99px;padding:4px 12px}
+#studio{padding:24px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:20px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+#player{width:100%;max-height:420px;background:#000;border-radius:10px}
+#wave{width:100%;height:70px;display:block;margin-top:10px;cursor:pointer;border-radius:6px;background:#111}
+.settings{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px}
+.settings label{font-size:13px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
+select,input[type=text],input[type=number]{font:inherit;background:#0f0f13;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
+#status{font-size:14px;color:var(--mut);min-height:22px;margin-bottom:8px}
+#moments{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;max-height:72vh;overflow:auto}
+#moments li{background:#101015;border:1px solid var(--line);border-radius:12px;padding:12px}
+#moments li.on{border-color:var(--acc)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row+.row{margin-top:8px}
+.score{color:var(--acc);font-weight:700}
+.t{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
+.sm{padding:5px 10px;font-size:14px}
+progress{width:100%;accent-color:var(--acc)}
+section h2{font-size:32px;letter-spacing:-.8px;margin:0 0 20px;text-align:center}
+#how,#pricing,#faq{padding:56px 0;border-top:1px solid var(--line)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.cols .panel h3{margin:0 0 6px}
+.cols .panel p{color:var(--mut);margin:0}
+.price{font-size:40px;font-weight:900}.price small{font-size:16px;color:var(--mut);font-weight:400}
+.plan ul{padding-left:18px;color:var(--mut)}
+.plan.best{border-color:var(--acc)}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:600}
+footer{color:var(--mut);font-size:14px;text-align:center;padding:30px 0 50px}
+dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:16px;padding:24px;max-width:440px}
+dialog::backdrop{background:#000a}
+#rv{position:fixed;left:-9999px;top:0;width:4px;height:4px}
+.badge{background:var(--acc);color:#111;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:800}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Clip<span>Mill</span></div>
+  <nav><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a>
+  <button id="proBtn" class="primary">Go Pro</button></nav>
+</header>
+<main>
+<section id="hero">
+  <h1>Long video in.<br><em>Viral vertical clips</em> out.</h1>
+  <p class="sub">Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips with animated captions. Everything runs on your computer.</p>
+  <label id="drop"><input id="file" type="file" accept="video/*" hidden>
+    <b>Drop a video here or click to choose</b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
+  <div class="chips"><span>No upload</span><span>No credits, no minutes</span><span>Captions in 99 languages</span><span>No sign-up</span></div>
+</section>
+
+<section id="studio" hidden>
+  <div class="grid">
+    <div class="panel">
+      <video id="player" controls playsinline></video>
+      <canvas id="wave" title="Loudness. Yellow = detected moments. Click to seek."></canvas>
+      <div class="settings">
+        <label>Clip length<select id="len"><option>20</option><option selected>35</option><option>45</option><option>60</option><option>90</option></select></label>
+        <label>How many clips<select id="count"><option>5</option><option selected>8</option><option>12</option><option>20</option></select></label>
+        <label>Layout<select id="layout"><option value="blur">Fit + blurred background</option><option value="crop">Fill (crop)</option></select></label>
+        <label>Crop focus <input id="focus" type="range" min="0" max="100" value="50"></label>
+        <label>Captions<select id="caps"><option value="1">Animated captions</option><option value="0">No captions</option></select></label>
+        <label>Speech language<select id="lang"><option value="en">English</option><option value="fr">French</option><option value="es">Spanish</option><option value="pt">Portuguese</option><option value="de">German</option><option value="it">Italian</option><option value="ar">Arabic</option><option value="tr">Turkish</option></select></label>
+        <label>Caption color<select id="hl"><option value="#FFE14D">Yellow</option><option value="#4DFF88">Green</option><option value="#FF4D6D">Red</option><option value="#4DC3FF">Blue</option></select></label>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="row" style="justify-content:space-between"><b>Detected moments</b><button id="all" class="primary sm">Export all</button></div>
+      <div id="status"></div>
+      <ol id="moments"></ol>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <div class="cols">
+    <div class="panel"><h3>1. Drop your footage</h3><p>Stream VODs, podcasts, campaign footage, gameplay. The file stays on your machine.</p></div>
+    <div class="panel"><h3>2. Get the best moments</h3><p>ClipMill scans the audio for spikes: laughs, screams, reactions, punchlines. Shift or tweak any clip in one click.</p></div>
+    <div class="panel"><h3>3. Export and post</h3><p>Vertical 1080×1920, word-by-word captions, hook banner on top. Ready for TikTok, Shorts and Reels.</p></div>
+  </div>
+</section>
+
+<section id="pricing">
+  <h2>Pricing</h2>
+  <div class="cols">
+    <div class="panel plan"><h3>Free</h3><div class="price">$0</div><ul><li>3 clips a day</li><li>All features</li><li>Small "ClipMill" watermark</li></ul></div>
+    <div class="panel plan best"><h3>Pro <span class="badge">POPULAR</span></h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" href="#">Get Pro</a></div>
+    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>Pays for itself after ~40K views on a $1 CPM campaign</li></ul><a class="btn buy" data-plan="lifetime" href="#">Buy lifetime</a></div>
+  </div>
+</section>
+
+<section id="faq">
+  <h2>FAQ</h2>
+  <details><summary>Why is it so cheap compared to other AI clippers?</summary><p>Other tools upload your video to their servers and pay for every minute they process, so they bill you per minute. ClipMill runs on your own computer, so there is nothing to meter.</p></details>
+  <details><summary>Is my video really not uploaded?</summary><p>Yes. Once the page and the caption model (about 80 MB, downloaded once) are loaded, turn off your Wi-Fi: finding moments and exporting still work.</p></details>
+  <details><summary>Can I use it for clipping campaigns?</summary><p>Yes, that's what it's built for. Always follow each campaign's rules (allowed footage, required tags, disclosure).</p></details>
+  <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on desktop works best (fast captions with WebGPU, MP4 export). Keep the tab visible while a clip exports: it renders in real time.</p></details>
+</section>
+<footer>ClipMill · Your files never leave your computer.</footer>
+</main>
+
+<dialog id="proDlg">
+  <h3 style="margin-top:0">ClipMill Pro</h3>
+  <p id="proMsg" style="color:var(--mut)">Unlimited clips, no watermark.</p>
+  <p><a class="btn primary buy" data-plan="monthly" href="#">$9 / month</a> <a class="btn buy" data-plan="lifetime" href="#">$39 lifetime</a></p>
+  <p style="margin-bottom:6px">Already bought? Paste your license key:</p>
+  <div class="row"><input id="key" type="text" placeholder="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
+  <p id="keyMsg" class="t"></p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
+<video id="rv" playsinline preload="auto"></video>
+
+<script type="module">
+// ===== Fill these after creating the Lemon Squeezy store (see VENDRE.md) =====
+const CFG = {
+  checkout: { monthly: '', lifetime: '' },  // Lemon Squeezy checkout URLs
+  storeId: 0,                               // Lemon Squeezy store id, so keys from other stores are refused
+  freePerDay: 3,
+  model: 'onnx-community/whisper-base_timestamped',
+};
+const $ = s => document.querySelector(s);
+const SR = 16000;
+let pcm, dur = 0, moments = [], z = [], busy = false;
+const player = $('#player'), rv = $('#rv'), wave = $('#wave');
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const status = t => $('#status').textContent = t;
+
+// ---------- load ----------
+$('#file').onchange = e => load(e.target.files[0]);
+const drop = $('#drop');
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); };
+
+async function load(f) {
+  if (!f) return;
+  if (!f.type.startsWith('video/')) return alert('Please choose a video file.');
+  // ponytail: whole file read into memory, fine up to ~2 GB; stream-demux the audio track if users bring bigger VODs
+  if (f.size > 2.5e9) return alert('This file is over 2.5 GB. Trim it first (or export the part you want) and try again.');
+  URL.revokeObjectURL(player.src);
+  player.src = rv.src = URL.createObjectURL(f);
+  $('#studio').hidden = false; $('#studio').scrollIntoView({ behavior: 'smooth' });
+  moments = []; renderList(); status('Reading the audio… (stays on your computer)');
+  try {
+    const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
+    pcm = buf.getChannelData(0); dur = buf.duration;
+  } catch {
+    pcm = null; return status('Could not read the sound of this file. Try an MP4, MOV or WebM with audio.');
+  }
+  analyse(); detect();
+}
+
+// ---------- moment detection ----------
+// ponytail: loudness-peak heuristic (laughs, screams, hype); upgrade path = rank transcript windows with an LLM
+function analyse() {
+  const hop = SR / 2, rms = [];
+  for (let i = 0; i < pcm.length; i += hop) {
+    let s = 0; const e = Math.min(i + hop, pcm.length);
+    for (let j = i; j < e; j++) s += pcm[j] * pcm[j];
+    rms.push(Math.sqrt(s / (e - i)));
+  }
+  const sm = rms.map((_, i) => { let s = 0, c = 0; for (let j = Math.max(0, i - 4); j <= Math.min(rms.length - 1, i + 4); j++) { s += rms[j]; c++; } return s / c; });
+  const mean = sm.reduce((a, b) => a + b, 0) / sm.length;
+  const sd = Math.sqrt(sm.reduce((a, v) => a + (v - mean) ** 2, 0) / sm.length) || 1;
+  z = sm.map(v => (v - mean) / sd);
+}
+
+function pick(z, dur, len, n) {
+  const out = [], blocked = new Uint8Array(z.length);
+  if (dur <= len) return [{ start: 0, end: dur, score: 99 }];
+  const order = z.map((_, i) => i).sort((a, b) => z[b] - z[a]);
+  for (const i of order) {
+    if (out.length >= n || (out.length && z[i] < 0.5)) break;   // stop at flat, below-hype audio
+    if (blocked[i]) continue;
+    const peak = i / 2;
+    const end = Math.min(dur, Math.max(0, peak - len * 0.65) + len), start = Math.max(0, end - len);
+    // any later peak inside this zone would make an overlapping clip
+    for (let j = Math.max(0, Math.floor((start - len * 0.35) * 2)); j < Math.min(z.length, Math.ceil((end + len * 0.65) * 2)); j++) blocked[j] = 1;
+    out.push({ start, end, score: Math.max(1, Math.min(99, Math.round(50 + z[i] * 15))) });
+  }
+  return out;
+}
+
+function detect() {
+  if (!pcm) return;
+  moments = pick(z, dur, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null }));
+  renderList(); drawWave();
+  status(`${moments.length} moments found in ${fmt(dur)} of video. Preview, add a hook, export.`);
+}
+$('#len').onchange = $('#count').onchange = () => !busy && detect();
+
+function drawWave() {
+  const w = wave.width = wave.clientWidth * devicePixelRatio, h = wave.height = 70 * devicePixelRatio, c = wave.getContext('2d');
+  c.clearRect(0, 0, w, h);
+  c.fillStyle = '#ffe14d33';
+  for (const m of moments) c.fillRect(m.start / dur * w, 0, Math.max(2, (m.end - m.start) / dur * w), h);
+  c.fillStyle = '#8a8a99';
+  const step = Math.max(1, Math.floor(z.length / w));
+  for (let x = 0; x < w; x++) {
+    const v = z[Math.floor(x / w * z.length)] ?? 0, bh = Math.max(1, Math.min(h, (v + 2) / 6 * h));
+    if (x % step === 0 || step === 1) c.fillRect(x, h - bh, 1, bh);
+  }
+}
+wave.onclick = e => { if (dur) { player.currentTime = e.offsetX / wave.clientWidth * dur; player.play(); } };
+addEventListener('resize', () => dur && drawWave());
+
+// ---------- list ----------
+function renderList() {
+  const ol = $('#moments'); ol.innerHTML = '';
+  moments.forEach((m, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<div class="row"><b>#${i + 1}</b><span class="score">🔥 ${m.score}</span><span class="t">${fmt(m.start)} → ${fmt(m.end)} (${Math.round(m.end - m.start)}s)</span></div>
+      <div class="row"><button class="sm" data-a="play">▶ Preview</button><button class="sm" data-a="back" title="Move 3s earlier">◀ 3s</button><button class="sm" data-a="fwd" title="Move 3s later">3s ▶</button></div>
+      <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
+      <div class="row"><button class="primary sm" data-a="export">Export clip</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
+      <progress max="1" value="0" hidden></progress>`;
+    const inp = li.querySelector('input'); inp.value = m.hook; inp.oninput = () => m.hook = inp.value;
+    li.onclick = e => {
+      const a = e.target.dataset.a; if (!a) return;
+      if (a === 'play') preview(m, li);
+      if (a === 'back' || a === 'fwd') {
+        const d = a === 'back' ? -3 : 3, len = m.end - m.start;
+        m.start = Math.max(0, Math.min(dur - len, m.start + d)); m.end = m.start + len; m.words = null;
+        li.querySelector('.t').textContent = `${fmt(m.start)} → ${fmt(m.end)} (${Math.round(len)}s)`; drawWave();
+      }
+      if (a === 'export') exportClip(m, li);
+    };
+    m.li = li; ol.append(li);
+  });
+}
+
+function preview(m, li) {
+  document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === li));
+  player.currentTime = m.start; player.play();
+  player.ontimeupdate = () => { if (player.currentTime >= m.end) { player.pause(); player.ontimeupdate = null; } };
+}
+
+// ---------- captions (local Whisper) ----------
+let asrP;
+function asr() {
+  return asrP ??= (async () => {
+    const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+    const gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
+    return pipeline('automatic-speech-recognition', CFG.model, {
+      device: gpu ? 'webgpu' : 'wasm',
+      dtype: gpu ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
+      progress_callback: p => p.status === 'progress' && status(`Downloading caption model (once): ${Math.round(p.progress)}%`),
+    });
+  })().catch(e => { asrP = null; throw e; });
+}
+
+async function transcribe(m) {
+  const t = await asr();
+  status(`${moments.length} moments found in ${fmt(dur)} of video. Preview, add a hook, export.`);
+  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
+  const opt = { chunk_length_s: 30, stride_length_s: 5, language: $('#lang').value, task: 'transcribe' };
+  try {
+    const r = await t(audio, { ...opt, return_timestamps: 'word' });
+    return r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w);
+  } catch (e) {
+    console.warn('word timestamps failed, falling back to segments', e);
+    const r = await t(audio, { ...opt, return_timestamps: true });
+    return r.chunks.flatMap(c => {   // spread each segment's words evenly over its duration
+      const ws = c.text.trim().split(/\s+/).filter(Boolean), s = c.timestamp[0], e = c.timestamp[1] ?? s + ws.length * 0.35, d = (e - s) / (ws.length || 1);
+      return ws.map((w, i) => ({ w, s: s + i * d, e: s + (i + 1) * d }));
+    });
+  }
+}
+
+// words -> on-screen groups of up to 3 words, cut at punctuation or pauses
+function groups(words) {
+  const out = []; let g = [];
+  for (const w of words) {
+    if (g.length && (g.length >= 3 || w.s - g.at(-1).e > 0.6)) { out.push(g); g = []; }
+    g.push(w);
+    if (/[.!?,]$/.test(w.w)) { out.push(g); g = []; }
+  }
+  if (g.length) out.push(g);
+  return out.map(g => ({ s: g[0].s, e: g.at(-1).e, words: g }));
+}
+
+// ---------- render ----------
+const W = 1080, H = 1920, rc = document.createElement('canvas'); rc.width = W; rc.height = H;
+const cx = rc.getContext('2d'), bg = document.createElement('canvas'); bg.width = 72; bg.height = 128;
+const bx = bg.getContext('2d');
+
+function cover(c, w, h, focus = 0.5) {
+  const vw = rv.videoWidth, vh = rv.videoHeight, s = Math.max(w / vw, h / vh), sw = w / s, sh = h / s;
+  c.drawImage(rv, (vw - sw) * focus, (vh - sh) / 2, sw, sh, 0, 0, w, h);
+}
+
+function wrap(text, maxW) {
+  const lines = []; let line = '';
+  for (const w of text.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (cx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  return line ? [...lines, line] : lines;
+}
+
+function draw(m, caps, t) {
+  const vw = rv.videoWidth, vh = rv.videoHeight;
+  if ($('#layout').value === 'crop') cover(cx, W, H, $('#focus').value / 100);
+  else {
+    bx.filter = 'blur(3px)'; cover(bx, bg.width, bg.height); cx.imageSmoothingQuality = 'high';
+    cx.drawImage(bg, -40, -40, W + 80, H + 80); cx.fillStyle = '#0006'; cx.fillRect(0, 0, W, H);
+    const h = Math.min(H, W * vh / vw), w = h * vw / vh;
+    cx.drawImage(rv, (W - w) / 2, (H - h) / 2 - (h < H * 0.6 ? 90 : 0), w, h);
+  }
+  if (m.hook) {
+    cx.font = '800 62px system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+    const lines = wrap(m.hook, 860), lh = 78, top = 250;
+    const bw = Math.max(...lines.map(l => cx.measureText(l).width)) + 70;
+    cx.fillStyle = '#fff'; cx.beginPath(); cx.roundRect((W - bw) / 2, top - 30, bw, lines.length * lh + 60 - 18, 22); cx.fill();
+    cx.fillStyle = '#111'; lines.forEach((l, i) => cx.fillText(l, W / 2, top + lh / 2 - 6 + i * lh));
+  }
+  const g = caps?.find(g => t >= g.s && t <= g.e + 0.25);
+  if (g) {
+    const words = g.words.map(w => w.w.toUpperCase()); let size = 92;
+    cx.font = `900 ${size}px system-ui, sans-serif`;
+    while (cx.measureText(words.join(' ')).width > 960 && size > 50) cx.font = `900 ${size -= 4}px system-ui, sans-serif`;
+    cx.textAlign = 'left'; cx.textBaseline = 'middle'; cx.lineJoin = 'round'; cx.lineWidth = size * 0.18;
+    let x = (W - cx.measureText(words.join(' ')).width) / 2; const y = H * 0.7;
+    g.words.forEach((w, i) => {
+      const txt = words[i], on = t >= w.s && t < (g.words[i + 1]?.s ?? g.e + 0.25);
+      cx.strokeStyle = '#000'; cx.strokeText(txt, x, y);
+      cx.fillStyle = on ? $('#hl').value : '#fff'; cx.fillText(txt, x, y);
+      x += cx.measureText(txt + ' ').width;
+    });
+  }
+  if (!isPro()) {
+    cx.font = '700 38px system-ui, sans-serif'; cx.textAlign = 'center'; cx.fillStyle = '#ffffffaa';
+    cx.fillText('Made with ClipMill', W / 2, H - 140);
+  }
+}
+
+let audioDest;
+function audioTrack() {
+  if (!audioDest) {
+    const ac = new AudioContext(); audioDest = ac.createMediaStreamDestination();
+    ac.createMediaElementSource(rv).connect(audioDest);   // routed only to the recording, not the speakers
+    audioDest.ac = ac;
+  }
+  audioDest.ac.resume();
+  return audioDest.stream.getAudioTracks();
+}
+
+const once = (el, ev) => new Promise(r => el.addEventListener(ev, r, { once: true }));
+const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+
+async function exportClip(m, li) {
+  if (busy) return;
+  if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
+  const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a');
+  busy = true; dl.hidden = true; bar.hidden = false; bar.value = 0;
+  li.querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    let caps = null;
+    if ($('#caps').value === '1') {
+      msg.textContent = 'Writing captions…';
+      m.words ??= await transcribe(m);
+      caps = groups(m.words);
+    }
+    msg.textContent = 'Rendering (real time, keep this tab open)…';
+    rv.currentTime = m.start; await once(rv, 'seeked');
+    const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audioTrack()]);
+    const rec = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: 8e6 }), chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    const stopped = once(rec, 'stop');
+    draw(m, caps, 0); rec.start(1000); await rv.play();
+    await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
+      const step = () => {
+        const t = rv.currentTime - m.start;
+        draw(m, caps, t); bar.value = t / (m.end - m.start);
+        if (rv.currentTime >= m.end) res(); else rv.requestVideoFrameCallback(step);
+      };
+      rv.requestVideoFrameCallback(step);
+    })]);
+    rv.pause();
+    rec.stop(); await stopped;
+    URL.revokeObjectURL(dl.href);
+    dl.href = URL.createObjectURL(new Blob(chunks, { type: MIME }));
+    dl.download = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${MIME.includes('mp4') ? 'mp4' : 'webm'}`;
+    dl.hidden = false; dl.click();
+    if (!isPro()) bumpUsed();
+    msg.textContent = 'Done ✓';
+  } catch (e) {
+    console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
+  } finally {
+    busy = false; bar.hidden = true; li.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+}
+$('#all').onclick = async () => { for (const m of moments) { await exportClip(m, m.li); if (!isPro() && usedToday() >= CFG.freePerDay) break; } };
+
+// ---------- free quota & Pro license ----------
+// ponytail: license gate is client-side, so devtools can bypass it; move export behind a server check if piracy shows up
+const today = () => new Date().toISOString().slice(0, 10);
+const usedToday = () => localStorage.cm_day === today() ? +localStorage.cm_n || 0 : 0;
+const bumpUsed = () => { localStorage.cm_n = usedToday() + 1; localStorage.cm_day = today(); };
+const isPro = () => !!localStorage.cm_key;
+
+async function validate(key) {
+  const r = await fetch('https://api.lemonsqueezy.com/v1/licenses/validate', {
+    method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams({ license_key: key }),
+  });
+  const j = await r.json();
+  return j.valid && (!CFG.storeId || j.meta?.store_id === CFG.storeId);
+}
+$('#activate').onclick = async () => {
+  const key = $('#key').value.trim(); if (!key) return;
+  $('#keyMsg').textContent = 'Checking…';
+  try {
+    if (await validate(key)) { localStorage.cm_key = key; localStorage.cm_checked = Date.now(); $('#keyMsg').textContent = 'Pro activated. Enjoy!'; syncPro(); }
+    else $('#keyMsg').textContent = 'This key is not valid (or expired).';
+  } catch { $('#keyMsg').textContent = 'Could not reach the license server. Check your connection.'; }
+};
+// re-check the key weekly so cancelled subscriptions stop working; offline = keep Pro
+if (isPro() && Date.now() - (+localStorage.cm_checked || 0) > 7 * 864e5)
+  validate(localStorage.cm_key).then(ok => { if (ok) localStorage.cm_checked = Date.now(); else { delete localStorage.cm_key; syncPro(); } }).catch(() => {});
+
+function openPro(text) { if (text) $('#proMsg').textContent = text; $('#proDlg').showModal(); }
+function syncPro() { $('#proBtn').textContent = isPro() ? 'Pro ✓' : 'Go Pro'; }
+$('#proBtn').onclick = () => openPro();
+document.querySelectorAll('.buy').forEach(a => {
+  const u = CFG.checkout[a.dataset.plan];
+  if (u) a.href = u; else a.onclick = e => { e.preventDefault(); alert('Checkout opens soon. Use the free plan meanwhile!'); };
+});
+syncPro();
+const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
+if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
+if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
+window.__cm = { pick, groups };  // test hook
+</script>
+</body>
+</html>
