@@ -30,6 +30,7 @@ h1 em{font-style:normal;color:var(--acc)}
 #drop{display:block;border:2px dashed #3a3a46;border-radius:18px;padding:44px 20px;max-width:640px;margin:0 auto;cursor:pointer;background:var(--card);transition:.15s}
 #drop.over,#drop:hover{border-color:var(--acc);background:#1d1d16}
 #drop b{font-size:20px;display:block}#drop small{color:var(--mut)}
+#notice{max-width:640px;margin:0 auto 16px;padding:12px 16px;border:1px solid var(--acc);border-radius:12px;background:#1d1d16;text-align:left;font-size:15px}
 .chips{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px;color:var(--mut);font-size:14px}
 .chips span{border:1px solid var(--line);border-radius:99px;padding:4px 12px}
 #studio{padding:24px 0}
@@ -91,6 +92,7 @@ dialog::backdrop{background:#000a}
 <section id="hero">
   <h1>Long video in.<br><em>Viral vertical clips</em> out.</h1>
   <p class="sub">Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips with animated captions. Everything runs on your device.</p>
+  <p id="notice" hidden></p>
   <label id="drop"><input id="file" type="file" accept="video/*" hidden>
     <b><span class="fine">Drop a video here or click to choose</span><span class="coarse">Tap to choose a video</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
   <div class="chips"><span>No upload</span><span>No credits, no minutes</span><span>Captions in 99 languages</span><span>No sign-up</span></div>
@@ -175,6 +177,7 @@ const CFG = {
   orgId: '35d85b52-9ef4-41e9-b2af-7b31461327af',  // only keys issued by this Polar organization unlock Pro
   freePerDay: 3,
   model: 'onnx-community/whisper-base_timestamped',
+  modelLite: 'onnx-community/whisper-tiny_timestamped',   // about half the memory: phones, and devices that ran out of it
 };
 const $ = s => document.querySelector(s);
 const SR = 16000;
@@ -182,6 +185,39 @@ let pcm, dur = 0, moments = [], z = [], busy = false;
 const player = $('#player'), rv = $('#rv'), wave = $('#wave');
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const status = t => $('#status').textContent = t;
+
+// ---------- low-memory devices ----------
+// A phone browser (iOS Safari above all) kills and reloads a page that uses too much memory, with no error to catch.
+// So each heavy step leaves a breadcrumb in localStorage. If the page starts with one still there, it died during
+// that step: say so, and switch that step to a lighter setting on this device.
+const PHONE = matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 700;
+const crumb = s => { try { if (s) localStorage.cm_step = s; else localStorage.removeItem('cm_step'); } catch {} };
+const uncrumb = s => { if (localStorage.cm_step === s) crumb(); };
+const LITE = () => PHONE || !!localStorage.cm_lite;
+
+// the page died during `step`; f = fallbacks already on -> the flag to set (if any) and what to tell the user
+function recovery(step, f) {
+  if (step === 'load') return { text: 'The page restarted while reading your video: it is too heavy for this device. Try a shorter video, or one saved in 1080p instead of 4K.' };
+  if (step === 'podcast') return f.lite
+    ? { text: 'The page restarted during the Podcast analysis: it needs more memory than this device has. Use Audio peaks here, or a computer.' }
+    : { flag: 'cm_lite', text: 'The page restarted during the Podcast analysis: the device ran out of memory. ClipMill now uses its light caption model on this device. Load your video again.' };
+  if (step === 'captions') return f.lite
+    ? { flag: 'cm_nocaps', text: 'The page restarted while writing captions: this device does not have enough memory for them. Captions are now off on this device (you can turn them back on in the settings). Load your video again.' }
+    : { flag: 'cm_lite', text: 'The page restarted while writing captions: the device ran out of memory. ClipMill now uses its light caption model on this device. Load your video again.' };
+  if (step === 'render') return f.small
+    ? { text: 'The page restarted again while rendering the clip. Try a shorter clip, close your other tabs and apps, or export on a computer.' }
+    : { flag: 'cm_small', text: 'The page restarted while rendering the clip: the device ran out of memory. ClipMill now exports in 720×1280 on this device. Load your video again.' };
+  return { text: '' };
+}
+{
+  const died = localStorage.cm_step; crumb();
+  if (died) {
+    const r = recovery(died, { lite: LITE(), small: !!localStorage.cm_small });
+    if (r.flag) localStorage[r.flag] = '1';
+    if (r.text) { $('#notice').textContent = r.text; $('#notice').hidden = false; }
+  }
+  addEventListener('pagehide', () => crumb());   // a normal reload or close is not a crash (a killed page never gets this event)
+}
 
 // ---------- load ----------
 $('#file').onchange = e => load(e.target.files[0]);
@@ -201,12 +237,13 @@ async function load(f) {
   if (analysing) cancelled = true;   // a new file replaces any analysis still running
   srcWords = null; srcKey = ''; gen++;
   moments = []; renderList(); status('Reading the audio… (stays on your device)');
+  $('#notice').hidden = true; crumb('load');
   try {
     const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
     pcm = buf.getChannelData(0); dur = buf.duration;
   } catch {
     pcm = null; return status('Could not read the sound of this file. Try an MP4, MOV or WebM with audio.');
-  }
+  } finally { uncrumb('load'); }
   analyse(); detect();
 }
 
@@ -275,7 +312,7 @@ async function podcastDetect() {
     analysing = true; cancelled = false; srcWords = null;
     moments = []; renderList(); drawWave();
     $('#anal').hidden = false; $('#aprog').value = 0;
-    status('Listening to the whole video to find what is said… (nothing leaves your computer)');
+    status('Listening to the whole video to find what is said… (nothing leaves your device)'); crumb('podcast');
     try {
       const w = await transcribeAll(p => { $('#aprog').value = p; status(`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
       if (g !== gen) return;   // another file was loaded meanwhile
@@ -288,7 +325,7 @@ async function podcastDetect() {
       $('#fallback').hidden = false;
       return;
     } finally {
-      analysing = false; $('#anal').hidden = true;
+      analysing = false; $('#anal').hidden = true; uncrumb('podcast');
     }
   }
   if ($('#mode').value !== 'podcast') return;   // user switched back to Audio peaks during the analysis: keep the cache, show nothing
@@ -390,10 +427,12 @@ let asrP;
 function asr() {
   return asrP ??= (async () => {
     const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
-    const gpu = !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
-    return pipeline('automatic-speech-recognition', CFG.model, {
+    const lite = LITE();   // light model, and no WebGPU: its full-precision encoder is the memory-hungry part
+    const gpu = !lite && !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
+    return pipeline('automatic-speech-recognition', lite ? CFG.modelLite : CFG.model, {
       device: gpu ? 'webgpu' : 'wasm',
-      dtype: gpu ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
+      // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
+      dtype: { encoder_model: 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
       progress_callback: p => p.status === 'progress' && status(`Downloading caption model (once): ${Math.round(p.progress)}%`),
     });
   })().catch(e => { asrP = null; throw e; });
@@ -410,7 +449,9 @@ function ensureWords(m) {
   if (m.words) return Promise.resolve(m.words);
   // Podcast clips reuse the source transcript, re-timed to the clip; Audio peaks clips transcribe just the clip
   if (m.podcast && srcWords) return Promise.resolve(m.words = shiftWords(srcWords, m.start, m.end));
-  const p = m.wordsP ??= transcribe(m).then(w => { if (m.wordsP === p) m.words = w; return w; }, e => { if (m.wordsP === p) m.wordsP = null; throw e; });
+  if (!m.wordsP) crumb('captions');
+  const p = m.wordsP ??= transcribe(m).then(w => { if (m.wordsP === p) m.words = w; return w; }, e => { if (m.wordsP === p) m.wordsP = null; throw e; })
+    .finally(() => uncrumb('captions'));
   return p;
 }
 
@@ -550,6 +591,8 @@ function podcastPick(words, z, dur, len, n) {
 // ---------- render ----------
 const W = 1080, H = 1920, rc = document.createElement('canvas'); rc.width = W; rc.height = H;
 const cx = rc.getContext('2d'), bg = document.createElement('canvas'); bg.width = 72; bg.height = 128;
+const SMALL = !!localStorage.cm_small;   // set after a render ran this device out of memory: export 720x1280 instead
+if (SMALL) { rc.width = 720; rc.height = 1280; cx.scale(720 / W, 1280 / H); }
 const bx = bg.getContext('2d');
 
 function cover(c, v, w, h, focus = 0.5) {
@@ -633,18 +676,25 @@ async function exportClip(m, li) {
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a');
   busy = true; dl.hidden = true; bar.hidden = false; bar.value = 0;
   li.querySelectorAll('button,input').forEach(b => b.disabled = true);
+  // phones only allow sound and unmuted playback that start from the tap itself: start both now, before any waiting
+  const audio = audioTrack(); player.pause();
+  await rv.play().catch(() => {}); rv.pause();
+  let hold, go;
   try {
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
       caps = groups(await ensureWords(m));
     }
-    msg.textContent = 'Rendering (real time, keep this tab open)…';
+    msg.textContent = 'Rendering (real time, keep this tab open)…'; crumb('render');
     rv.currentTime = m.start; await once(rv, 'seeked');
-    const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audioTrack()]);
-    const rec = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: 8e6 }), chunks = [];
+    const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audio]);
+    const rec = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: SMALL ? 4e6 : 8e6 }), chunks = [];
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = once(rec, 'stop');
+    // if the video stalls to buffer, stop recording until it plays again: no frozen picture or silent gap in the clip
+    hold = () => rec.state === 'recording' && rec.pause(); go = () => rec.state === 'paused' && rec.resume();
+    rv.addEventListener('waiting', hold); rv.addEventListener('playing', go);
     draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
     await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
       const step = () => {
@@ -655,7 +705,8 @@ async function exportClip(m, li) {
       rv.requestVideoFrameCallback(step);
     })]);
     rv.pause();
-    rec.stop(); await stopped;
+    if (rec.state !== 'inactive') rec.stop();
+    await stopped;
     URL.revokeObjectURL(dl.href);
     dl.href = URL.createObjectURL(new Blob(chunks, { type: MIME }));
     dl.download = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${MIME.includes('mp4') ? 'mp4' : 'webm'}`;
@@ -666,6 +717,7 @@ async function exportClip(m, li) {
   } catch (e) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
   } finally {
+    uncrumb('render'); rv.removeEventListener('waiting', hold); rv.removeEventListener('playing', go);
     busy = false; bar.hidden = true; li.querySelectorAll('button,input').forEach(b => b.disabled = false);
   }
 }
@@ -731,6 +783,8 @@ const LANGS = 'en fr es pt de it ar tr zh ru ko ja pl ca nl sv id hi fi vi he uk
 const langName = new Intl.DisplayNames(['en'], { type: 'language' });
 const named = LANGS.map(c => [c, (() => { try { return langName.of(c === 'jw' ? 'jv' : c); } catch { return c; } })()]);
 $('#lang').innerHTML = [...named.slice(0, 8), ...named.slice(8).sort((a, b) => a[1].localeCompare(b[1]))].map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+if (localStorage.cm_nocaps) $('#caps').value = '0';
+$('#caps').addEventListener('change', () => localStorage.removeItem('cm_nocaps'));
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');

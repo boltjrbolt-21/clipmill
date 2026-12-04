@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks'];
-const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks } =
+const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery'];
+const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks, recovery } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -97,4 +97,12 @@ assert.deepEqual(keepHooks([{ start: 0, end: 30, hook: 'X' }], [{ start: 5, end:
 // ---- the language menu really offers Whisper's 99 languages ----
 assert.equal(new Set(src.match(/const LANGS = '([^']+)'/)[1].split(' ')).size, 99);
 assert.ok(/\[hidden\]\{display:none!important\}/.test(src), 'hidden attribute wins over .btn/.row display');
+// ---- after a memory kill (phone), each step falls back one notch and says why ----
+assert.equal(recovery('captions', { lite: false }).flag, 'cm_lite', 'captions crash -> light model');
+assert.equal(recovery('captions', { lite: true }).flag, 'cm_nocaps', 'crash again with the light model -> captions off');
+assert.equal(recovery('render', { small: false }).flag, 'cm_small', 'render crash -> 720p export');
+assert.equal(recovery('render', { small: true }).flag, undefined, 'nothing lighter left: advice only');
+assert.equal(recovery('podcast', { lite: true }).flag, undefined);
+for (const st of ['load', 'podcast', 'captions', 'render']) assert.ok(recovery(st, { lite: true, small: true }).text.length > 40, st + ' explains itself');
+assert.equal(recovery('whatever', {}).text, '');
 console.log('ok');
