@@ -49,6 +49,7 @@ select,input[type=text],input[type=number]{font:inherit;background:#0f0f13;color
 .score{color:var(--acc);font-weight:700}
 .t{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
 .sm{padding:5px 10px;font-size:14px}
+.why{color:#c9c9d4;font-size:13px;margin-top:6px}
 progress{width:100%;accent-color:var(--acc)}
 section h2{font-size:32px;letter-spacing:-.8px;margin:0 0 20px;text-align:center}
 #how,#pricing,#faq{padding:56px 0;border-top:1px solid var(--line)}
@@ -88,6 +89,7 @@ dialog::backdrop{background:#000a}
       <video id="player" controls playsinline></video>
       <canvas id="wave" title="Loudness. Yellow = detected moments. Click to seek."></canvas>
       <div class="settings">
+        <label>Find moments by<select id="mode"><option value="peaks" selected>Audio peaks (fast)</option><option value="podcast">Podcast: what's said</option></select></label>
         <label>Clip length<select id="len"><option>20</option><option selected>35</option><option>45</option><option>60</option><option>90</option></select></label>
         <label>How many clips<select id="count"><option>5</option><option selected>8</option><option>12</option><option>20</option></select></label>
         <label>Layout<select id="layout"><option value="blur">Fit + blurred background</option><option value="crop">Fill (crop)</option></select></label>
@@ -100,6 +102,8 @@ dialog::backdrop{background:#000a}
     <div class="panel">
       <div class="row" style="justify-content:space-between"><b>Detected moments</b><button id="all" class="primary sm">Export all</button></div>
       <div id="status"></div>
+      <div id="anal" class="row" hidden><progress id="aprog" max="1" value="0" style="flex:1"></progress><button id="cancel" class="sm">Cancel</button></div>
+      <div id="fallback" class="row" hidden style="margin-bottom:8px"><button id="toPeaks" class="sm">Use Audio peaks instead</button></div>
       <ol id="moments"></ol>
     </div>
   </div>
@@ -109,7 +113,7 @@ dialog::backdrop{background:#000a}
   <h2>How it works</h2>
   <div class="cols">
     <div class="panel"><h3>1. Drop your footage</h3><p>Stream VODs, podcasts, campaign footage, gameplay. The file stays on your machine.</p></div>
-    <div class="panel"><h3>2. Get the best moments</h3><p>ClipMill scans the audio for spikes: laughs, screams, reactions, punchlines. Shift or tweak any clip in one click.</p></div>
+    <div class="panel"><h3>2. Get the best moments</h3><p>Audio peaks mode catches laughs, screams and reactions in seconds. Podcast mode reads what's said and picks complete, self-contained answers, even when nobody raises their voice.</p></div>
     <div class="panel"><h3>3. Export and post</h3><p>Vertical 1080×1920, word-by-word captions, hook banner on top. Ready for TikTok, Shorts and Reels.</p></div>
   </div>
 </section>
@@ -178,6 +182,8 @@ async function load(f) {
   URL.revokeObjectURL(player.src);
   player.src = rv.src = URL.createObjectURL(f);
   $('#studio').hidden = false; $('#studio').scrollIntoView({ behavior: 'smooth' });
+  if (analysing) cancelled = true;   // a new file replaces any analysis still running
+  srcWords = null; srcKey = ''; gen++;
   moments = []; renderList(); status('Reading the audio… (stays on your computer)');
   try {
     const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
@@ -221,11 +227,63 @@ function pick(z, dur, len, n) {
 
 function detect() {
   if (!pcm) return;
+  $('#fallback').hidden = true;
+  if ($('#mode').value === 'podcast') return podcastDetect();
   moments = pick(z, dur, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null }));
   renderList(); drawWave();
   status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
 }
-$('#len').onchange = $('#count').onchange = () => !busy && detect();
+$('#len').onchange = $('#count').onchange = $('#mode').onchange = () => !busy && detect();
+$('#lang').onchange = () => { if ($('#mode').value === 'podcast' && !busy) detect(); };
+
+// whole-source transcript, cached for the session (per file + language) so changing clip length or count is instant
+let srcWords = null, srcKey = '', analysing = false, cancelled = false, gen = 0;   // gen: bumped per loaded file
+const BLOCK = 30, OVERLAP = 4;   // Whisper hears 30 s at a time; 4 s overlap so no word is cut at a block edge
+
+async function transcribeAll(onProgress) {
+  const t = await asr(), blocks = [];
+  for (let st = 0; st < dur; st += BLOCK - OVERLAP) {
+    if (cancelled) throw new Error('cancelled');
+    const end = Math.min(dur, st + BLOCK);
+    blocks.push({ start: st, end, words: await asrWords(t, pcm.subarray(Math.floor(st * SR), Math.floor(end * SR))) });
+    onProgress(end / dur);
+    if (end >= dur) break;
+  }
+  return mergeBlocks(blocks);
+}
+
+async function podcastDetect() {
+  if (analysing) return;
+  const key = `${pcm.length}|${$('#lang').value}`, g = gen;
+  if (srcKey !== key) {
+    analysing = true; cancelled = false; srcWords = null;
+    moments = []; renderList(); drawWave();
+    $('#anal').hidden = false; $('#aprog').value = 0;
+    status('Listening to the whole video to find what is said… (nothing leaves your computer)');
+    try {
+      const w = await transcribeAll(p => { $('#aprog').value = p; status(`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
+      if (g !== gen) return;   // another file was loaded meanwhile
+      srcWords = w; srcKey = key;
+    } catch (e) {
+      if (g !== gen) return;
+      console.error(e);
+      status(cancelled ? 'Podcast analysis cancelled. Run it again, or use Audio peaks.'
+        : `Podcast analysis failed (${e.message || e}). The caption model may not have downloaded, or this browser lacks memory for it.`);
+      $('#fallback').hidden = false;
+      return;
+    } finally {
+      analysing = false; $('#anal').hidden = true;
+    }
+  }
+  if ($('#mode').value !== 'podcast') return;   // user switched back to Audio peaks during the analysis: keep the cache, show nothing
+  const r = podcastPick(srcWords, z, dur, +$('#len').value, +$('#count').value);
+  if (r.error) { moments = []; renderList(); drawWave(); status(r.error); $('#fallback').hidden = false; return; }
+  moments = r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true }));
+  renderList(); drawWave();
+  status(`${moments.length} moment${moments.length > 1 ? 's' : ''} picked from what's said (${srcWords.length} words). Ranked by simple text cues: check them before posting.`);
+}
+$('#cancel').onclick = () => { cancelled = true; status('Cancelling after the current 30 s block…'); };
+$('#toPeaks').onclick = () => { $('#mode').value = 'peaks'; detect(); };
 
 function drawWave() {
   const w = wave.width = wave.clientWidth * devicePixelRatio, h = wave.height = 70 * devicePixelRatio, c = wave.getContext('2d');
@@ -249,6 +307,7 @@ function renderList() {
     const li = document.createElement('li');
     li.innerHTML = `<div class="row"><b>#${i + 1}</b><span class="score">🔥 ${m.score}</span><span class="t">${fmt(m.start)} → ${fmt(m.end)} (${Math.round(m.end - m.start)}s)</span></div>
       <div class="row"><button class="sm" data-a="play">▶ Preview</button><button class="sm" data-a="back" title="Move 3s earlier">◀ 3s</button><button class="sm" data-a="fwd" title="Move 3s later">3s ▶</button></div>
+      ${m.why ? `<div class="why">Why: ${m.why}</div>` : ''}
       <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
       <div class="row"><button class="primary sm" data-a="export">Export clip</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
       <progress max="1" value="0" hidden></progress>`;
@@ -290,7 +349,11 @@ function asr() {
 async function transcribe(m) {
   const t = await asr();
   status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
-  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
+  return asrWords(t, pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)));
+}
+
+// audio -> [{w, s, e}] with times relative to the start of `audio`
+async function asrWords(t, audio) {
   const opt = { chunk_length_s: 30, stride_length_s: 5, language: $('#lang').value, task: 'transcribe' };
   try {
     const r = await t(audio, { ...opt, return_timestamps: 'word' });
@@ -315,6 +378,103 @@ function groups(words) {
   }
   if (g.length) out.push(g);
   return out.map(g => ({ s: g[0].s, e: g.at(-1).e, words: g }));
+}
+
+// ---------- Podcast mode: pick clips from what's said ----------
+// Whisper only transcribes; the ranking below is plain text heuristics (hook, self-contained start,
+// complete ending, speech density). It can't judge whether an idea is actually interesting.
+
+// blocks [{start, end, words (times relative to block)}] overlapping in time -> one list, absolute times.
+// Each overlap is cut at its middle, so every moment comes from the block that heard it with most context.
+function mergeBlocks(blocks) {
+  const out = [];
+  blocks.forEach((b, i) => {
+    const lo = i ? (blocks[i - 1].end + b.start) / 2 : -Infinity, hi = i < blocks.length - 1 ? (b.end + blocks[i + 1].start) / 2 : Infinity;
+    for (const w of b.words) {
+      const s = w.s + b.start, e = w.e + b.start, prev = out.at(-1);
+      if (s < lo || s >= hi) continue;
+      // ponytail: the same word heard by both blocks can land either side of the cut; same text within 0.3 s = duplicate
+      if (prev && prev.w.toLowerCase() === w.w.toLowerCase() && Math.abs(prev.s - s) < 0.3) continue;
+      out.push({ w: w.w, s, e });
+    }
+  });
+  return out;
+}
+
+// source words -> the clip's words, re-timed so 0 = clip start (captions without re-transcribing)
+function shiftWords(words, start, end) {
+  return words.filter(w => w.s < end && w.e > start)
+    .map(w => ({ w: w.w, s: Math.max(0, w.s - start), e: Math.min(end, w.e) - start }));
+}
+
+// words -> sentences, split on end punctuation or a pause over 0.8 s
+function sentences(words) {
+  const out = []; let cur = [];
+  words.forEach((w, i) => {
+    cur.push(w);
+    const next = words[i + 1];
+    if (!next || /[.!?…]["»”)]?$/.test(w.w) || next.s - w.e > 0.8) {
+      out.push({ s: cur[0].s, e: cur.at(-1).e, text: cur.map(x => x.w).join(' '), n: cur.length, end: /[.!?…]["»”)]?$/.test(w.w) });
+      cur = [];
+    }
+  });
+  return out;
+}
+
+// one candidate (a run of sentences) -> {score, why}; loudness (mean z) only breaks near-ties
+function scoreClip(sents, loud) {
+  const first = sents[0].text.toLowerCase(), last = sents.at(-1), lastT = last.text.toLowerCase();
+  const d = last.e - sents[0].s, words = sents.reduce((a, x) => a + x.n, 0);
+  const pts = [];
+  const add = (p, why) => pts.push({ p, why });
+  if (/\?["»”]?$/.test(first)) add(12, 'opens with a question');
+  if (/\b(secret|never|nobody|mistake|truth|biggest|worst|best|why|how|jamais|personne|erreur|vérité|pourquoi|comment|pire|meilleur)\b/.test(first)) add(8, 'strong opening line');
+  if (/\b(you|your|vous|tu|ton|ta|tes)\b/.test(first)) add(4, 'speaks to the viewer');
+  if (/\d/.test(first)) add(3, 'concrete number');
+  if (sents[0].n >= 4 && sents[0].n <= 14) add(3, 'short, punchy start');
+  if (/^(and|but|so|because|or|then|that|this|it|he|she|they|which|et|mais|donc|parce|ou|alors|ça|cela|il|elle|ils|elles)\b/.test(first)) add(-15, 'starts mid-thought');
+  if (/\b(as i said|like i said|like i mentioned|as we said|comme je disais|comme je l'ai dit|comme on a dit)\b/.test(first)) add(-10, 'refers back to earlier');
+  if (/^(um+|uh+|euh+|hm+|bon|ok|okay|yeah|ouais)\b|welcome back|subscribe|today we|bienvenue|abonnez/.test(first)) add(-12, 'slow intro');
+  if (last.end) add(8, 'ends on a full sentence');
+  if (/\b(that's why|that is why|the point is|the lesson|bottom line|the key is|c'est pour ça|au final|la clé|en gros|voilà pourquoi)\b/.test(lastT)) add(10, 'lands a clear point');
+  if (/\b(and|but|so|or|et|mais|donc|ou)[.,]?$/.test(lastT)) add(-10, 'cuts off mid-idea');
+  const wps = words / Math.max(d, 1);
+  if (wps < 1.2) add(-15, 'little speech');
+  else if (wps > 4.5) add(-12, 'transcript looks garbled');   // nobody talks that fast: Whisper looping on a phrase
+  else if (wps >= 2) add(4, `dense speech (${wps.toFixed(1)} words/s)`);
+  const score = 50 + pts.reduce((a, x) => a + x.p, 0) + Math.max(-2, Math.min(2, loud || 0)) * 0.5;
+  const why = pts.filter(x => x.p > 0).sort((a, b) => b.p - a.p).slice(0, 2).map(x => x.why);
+  const warn = pts.filter(x => x.p < 0).sort((a, b) => a.p - b.p).slice(0, 1).map(x => '⚠ ' + x.why);
+  return { score, why: [...why, ...warn].join(' · ') || 'complete sentences' };
+}
+
+// source words + loudness z (0.5 s steps) -> best non-overlapping clips cut on sentence boundaries
+function podcastPick(words, z, dur, len, n) {
+  if (words.length < 25) return { error: `Not enough speech for Podcast mode (${words.length} words understood). It needs people talking; music or gameplay works better with Audio peaks.` };
+  const sents = sentences(words), target = Math.min(60, Math.max(20, len));
+  const lo = Math.min(target, Math.max(20, target * 0.7)), hi = Math.min(60, target * 1.3);
+  const zAt = (s, e) => { let a = 0, c = 0; for (let i = Math.floor(s * 2); i <= Math.ceil(e * 2) && i < z.length; i++) { a += z[i]; c++; } return c ? a / c : 0; };
+  const cands = [];
+  for (let i = 0; i < sents.length; i++)
+    for (let j = i; j < sents.length; j++) {
+      const d = sents[j].e - sents[i].s;
+      if (d > hi) break;
+      if (d >= lo) {
+        const r = scoreClip(sents.slice(i, j + 1), zAt(sents[i].s, sents[j].e));
+        // breathe a little around the speech, without eating into the neighbouring sentences
+        const start = Math.max(0, sents[i - 1]?.e ?? 0, sents[i].s - 0.2), end = Math.min(dur, sents[j + 1]?.s ?? dur, sents[j].e + 0.35);
+        cands.push({ start, end, ...r });
+      }
+    }
+  if (!cands.length) return { error: `No ${Math.round(lo)}–${Math.round(hi)} s stretch of complete sentences found. Try another clip length, or Audio peaks.` };
+  cands.sort((a, b) => b.score - a.score);
+  const clips = [];
+  for (const c of cands) {
+    if (clips.length >= n) break;
+    if (clips.some(k => c.start < k.end && c.end > k.start)) continue;
+    clips.push(c);
+  }
+  return { clips: clips.map(c => ({ start: c.start, end: c.end, why: c.why, score: Math.max(1, Math.min(99, Math.round(c.score))) })) };
 }
 
 // ---------- render ----------
@@ -393,7 +553,8 @@ async function exportClip(m, li) {
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
-      m.words ??= await transcribe(m);
+      // Podcast clips reuse the source transcript, re-timed to the clip; Audio peaks clips transcribe just the clip
+      m.words ??= m.podcast && srcWords ? shiftWords(srcWords, m.start, m.end) : await transcribe(m);
       caps = groups(m.words);
     }
     msg.textContent = 'Rendering (real time, keep this tab open)…';
@@ -481,7 +642,7 @@ async function autoActivate(tok) {
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
-window.__cm = { pick, groups };  // test hook
+window.__cm = { pick, groups, podcastPick, shiftWords, get srcWords() { return srcWords; }, get moments() { return moments; } };  // test hook
 </script>
 </body>
 </html>

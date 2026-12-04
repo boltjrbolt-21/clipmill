@@ -1,11 +1,13 @@
-// Self-check of the clip-picking and caption-grouping logic: node clipmill/check.mjs
+// Self-check of ClipMill's pure logic: node clipmill/check.mjs
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const { pick, groups } = new Function(`${fn('pick')}${fn('groups')}return { pick, groups };`)();
+const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick'];
+const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick } =
+  new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
-// 10 min of quiet audio with 3 loud peaks
+// ---- Audio peaks (unchanged behaviour) ----
 const z = new Array(1200).fill(0); z[200] = 5; z[205] = 4.9; z[700] = 4; z[1100] = 3;
 const clips = pick(z, 600, 30, 8);
 assert.equal(clips.length, 3, 'one clip per separate peak');
@@ -18,4 +20,72 @@ assert.deepEqual(pick(z, 20, 30, 8), [{ start: 0, end: 20, score: 99 }], 'short 
 const w = (w, s) => ({ w, s, e: s + 0.3 });
 const g = groups([w('one', 0), w('two', .3), w('three', .6), w('four', .9), w('five.', 1.2), w('six', 3)]);
 assert.deepEqual(g.map(x => x.words.map(y => y.w).join(' ')), ['one two three', 'four five.', 'six']);
+
+// ---- Podcast: merging overlapping transcription blocks ----
+const merged = mergeBlocks([
+  { start: 0, end: 30, words: [w('hello', 1), w('edge', 27), w('same', 27.95)] },
+  { start: 26, end: 56, words: [w('edge', 1.05), w('same', 2.05), w('word', 2.5), w('next', 5)] },   // overlap 26–30, cut at 28
+]);
+assert.deepEqual(merged.map(x => x.w), ['hello', 'edge', 'same', 'word', 'next'], 'overlap merged without duplicates');
+assert.deepEqual(merged.map(x => x.s), [1, 27, 27.95, 28.5, 31], 'absolute timestamps kept');
+
+// ---- Podcast: re-timing source words onto a clip (captions without re-transcribing) ----
+const shifted = shiftWords([w('before', 9), { w: 'straddle', s: 10, e: 10.6 }, w('inside', 15), { w: 'tail', s: 19.8, e: 20.5 }, w('after', 21)], 10.2, 20);
+assert.deepEqual(shifted.map(x => x.w), ['straddle', 'inside', 'tail']);
+assert.ok(Math.abs(shifted[0].s) < 1e-9 && Math.abs(shifted[1].s - 4.8) < 1e-9 && Math.abs(shifted[2].e - 9.8) < 1e-9, 'times relative to clip start, clamped to the clip');
+
+// helper: a sentence spoken from time t at 0.35 s per word
+const say = (text, t) => text.split(' ').map((x, i) => ({ w: x, s: t + i * 0.35, e: t + i * 0.35 + 0.3 }));
+
+// ---- Podcast: cuts land on sentence boundaries, within the length limits ----
+const talk = [];
+for (let t = 0, k = 0; t < 170; t += 6, k++) talk.push(...say(`This is sentence number ${k} and it carries a complete idea.`, t));
+const zFlat = new Array(400).fill(0);
+const pp = podcastPick(talk, zFlat, 180, 35, 4);
+assert.ok(pp.clips.length >= 3, 'several clips proposed');
+for (const c of pp.clips) {
+  const d = c.end - c.start;
+  assert.ok(d >= 24.5 - 0.01 && d <= 45.5 + 0.6, `length within limits (${d.toFixed(1)} s)`);
+  for (const x of talk) assert.ok(!(x.s < c.start && x.e > c.start) && !(x.s < c.end && x.e > c.end), 'no word cut in half');
+  const firstWord = talk.find(x => x.s >= c.start), lastWord = [...talk].reverse().find(x => x.e <= c.end);
+  assert.equal(firstWord.w, 'This', 'starts at a sentence start');
+  assert.ok(lastWord.w.endsWith('.'), 'ends at a sentence end');
+}
+for (let len of [20, 60]) {
+  const r = podcastPick(talk, zFlat, 180, len, 3), lo = len === 20 ? 20 : 42, hi = len === 20 ? 26 : 60;
+  for (const c of r.clips) assert.ok(c.end - c.start >= lo - 0.01 && c.end - c.start <= hi + 0.6, `length ${len}: ${(c.end - c.start).toFixed(1)} s`);
+}
+
+// ---- Podcast: ranking. Key case: a calm, complete answer beats a loud peak with nothing usable said ----
+const calm = [
+  ...say('Why do most startups fail in their first year?', 5),
+  ...say('Most founders build for months before talking to a single customer.', 9),
+  ...say('They fall in love with the product instead of the problem.', 14),
+  ...say('Then they launch and nobody cares, and the money is gone.', 19),
+  ...say('The fix is boring but it works every time.', 24),
+  ...say("That's why you should talk to ten customers before you write any code.", 28),
+];
+const loudBit = [w('Oh!', 64), w('Wow!', 78), w('No', 92), w('way!', 92.4)];   // 64–92.7 s: long enough to be a candidate on its own
+const zKey = new Array(300).fill(-0.5); for (let i = 126; i < 190; i++) zKey[i] = 4;   // 63–95 s is very loud
+const loudOnly = scoreClip(sentences(loudBit), 4), calmOnly = scoreClip(sentences(calm), -0.5);
+assert.ok(calmOnly.score > loudOnly.score + 10, `calm answer (${calmOnly.score}) clearly beats loud peak (${loudOnly.score})`);
+const ranked = podcastPick([...calm, ...loudBit], zKey, 120, 35, 3);
+assert.ok(ranked.clips[0].start < 10 && ranked.clips[0].end > 30, 'calm complete answer ranked first');
+assert.match(ranked.clips[0].why, /question|point|full sentence/, 'a short reason is given');
+const loudClip = ranked.clips.find(c => c.start > 60);
+assert.ok(!loudClip || loudClip.score < ranked.clips[0].score, 'loud peak without speech ranked below');
+
+// loudness only breaks ties: same words, louder wins by at most 2 points
+const sents = sentences(calm);
+const quiet = scoreClip(sents, -2).score, loud = scoreClip(sents, 2).score;
+assert.ok(loud > quiet && loud - quiet <= 2, 'loudness is a tie-breaker only');
+assert.ok(scoreClip(sentences(say('and then he said it was fine and', 0)), 2).score < scoreClip(sents, -2).score, 'mid-thought start loses even when loud');
+
+// impossible speech rate (Whisper looping on a phrase) is penalised, not rewarded
+const looped = sentences(Array.from({ length: 120 }, (_, i) => ({ w: i % 6 === 5 ? 'characters.' : 'dangerous', s: i * 0.2, e: i * 0.2 + 0.15 })));
+assert.match(scoreClip(looped, 0).why, /garbled/);
+assert.ok(scoreClip(looped, 0).score < scoreClip(sents, 0).score, 'garbled transcript ranked below a clean answer');
+
+// not enough speech -> explained error, no silent fallback
+assert.match(podcastPick(loudBit, zKey, 120, 35, 3).error, /Not enough speech/);
 console.log('ok');
