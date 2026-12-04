@@ -463,8 +463,21 @@ document.querySelectorAll('.buy').forEach(a => {
   if (u) a.href = u; else a.onclick = e => { e.preventDefault(); alert('Checkout opens soon. Use the free plan meanwhile!'); };
 });
 syncPro();
-if (new URLSearchParams(location.search).has('bought') && !isPro())   // back from Polar checkout
-  openPro('Thank you! Your license key is in your purchase email from Polar. Paste it below to unlock Pro.');
+// back from Polar checkout: Polar appends a customer session token we can use to fetch the buyer's key
+const qs = new URLSearchParams(location.search);
+if (qs.has('bought')) {
+  history.replaceState(null, '', location.pathname);   // keep the session token out of the address bar and history
+  if (!isPro()) autoActivate(qs.get('customer_session_token'))
+    .catch(() => openPro('Thank you! Your license key is in your purchase email from Polar. Paste it below to unlock Pro.'));
+}
+async function autoActivate(tok) {
+  if (!tok) throw new Error('no token');
+  const r = await fetch('https://api.polar.sh/v1/customer-portal/license-keys/', { headers: { Authorization: 'Bearer ' + tok } });
+  const key = (await r.json()).items?.find(k => k.status === 'granted')?.key;
+  if (!key || !await validate(key)) throw new Error('no valid key');
+  localStorage.cm_key = key; localStorage.cm_checked = Date.now(); syncPro();
+  openPro('Thank you! Pro is active in this browser. Your license key is also in your Polar email, for your other computers.');
+}
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
