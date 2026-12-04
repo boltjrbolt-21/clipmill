@@ -64,6 +64,7 @@ select,input[type=text],input[type=number]{font:inherit;background:#0f0f13;color
 .t{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
 .sm{padding:5px 10px;font-size:14px}
 .why{color:#c9c9d4;font-size:13px;margin-top:6px}
+#moments textarea{font:inherit;font-size:14px;width:100%;margin-top:8px;background:#0f0f13;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;resize:vertical}
 progress{width:100%;accent-color:var(--acc)}
 section h2{font-size:32px;letter-spacing:-.8px;margin:0 0 20px;text-align:center}
 #how,#pricing,#faq{padding:56px 0;border-top:1px solid var(--line)}
@@ -115,10 +116,12 @@ dialog::backdrop{background:#000a}
         <label>Captions<select id="caps"><option value="1">Animated captions</option><option value="0">No captions</option></select></label>
         <label>Speech language<select id="lang"></select></label>
         <label>Caption color<select id="hl"><option value="#FFE14D">Yellow</option><option value="#4DFF88">Green</option><option value="#FF4D6D">Red</option><option value="#4DC3FF">Blue</option></select></label>
+        <label>Caption position<select id="cpos"><option value="0.7">Low</option><option value="0.5">Middle</option><option value="0.3">High</option></select></label>
+        <label id="destBox" hidden>Save clips to<select id="dest"><option value="ask">Ask me where</option><option value="dl">Downloads folder</option></select></label>
       </div>
     </div>
     <div class="panel">
-      <div class="row" style="justify-content:space-between"><b>Detected moments</b><span class="t" id="left"></span><button id="all" class="primary sm">Export all</button></div>
+      <div class="row" style="justify-content:space-between"><b>Detected moments</b><label class="t" style="display:flex;gap:6px;align-items:center;cursor:pointer" title="Burn word-by-word captions into the exported clips"><input type="checkbox" id="capsOn" checked>Captions</label><span class="t" id="left"></span><button id="all" class="primary sm">Export all</button></div>
       <div id="status"></div>
       <div id="anal" class="row" hidden><progress id="aprog" max="1" value="0" style="flex:1"></progress><button id="cancel" class="sm">Cancel</button></div>
       <div id="fallback" class="row" hidden style="margin-bottom:8px"><button id="toPeaks" class="sm">Use Audio peaks instead</button></div>
@@ -359,25 +362,35 @@ function renderList() {
   moments.forEach((m, i) => {
     const li = document.createElement('li');
     li.innerHTML = `<div class="row"><b>#${i + 1}</b><span class="score">🔥 ${m.score}</span><span class="t">${fmt(m.start)} → ${fmt(m.end)} (${Math.round(m.end - m.start)}s)</span></div>
-      <div class="row"><button class="sm" data-a="play">▶ Preview</button><button class="sm" data-a="back" title="Move 3s earlier">◀ 3s</button><button class="sm" data-a="fwd" title="Move 3s later">3s ▶</button></div>
+      <div class="row"><button class="sm" data-a="play">▶ Preview</button><button class="sm" data-a="back" title="Move 3s earlier">◀ 3s</button><button class="sm" data-a="fwd" title="Move 3s later">3s ▶</button><button class="sm" data-a="edit" title="Fix words the captions got wrong">✎ Captions</button></div>
       ${m.why ? `<div class="why">Why: ${m.why}</div>` : ''}
       <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
-      <div class="row"><button class="primary sm" data-a="export">Export clip</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
+      <textarea rows="4" hidden spellcheck="false" placeholder="The captions of this clip. Fix any word: its timing is kept."></textarea>
+      <div class="row"><button class="primary sm" data-a="export">Export clip</button><button class="primary sm" data-a="share" hidden>Save / Share</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
       <progress max="1" value="0" hidden></progress>`;
     m.li = li; ol.append(li);
     const inp = li.querySelector('input'); inp.value = m.hook;
     inp.oninput = () => { m.hook = inp.value; stale(m); select(m); };
     inp.onfocus = () => select(m);
+    const ta = li.querySelector('textarea');
+    ta.oninput = () => { m.words = retime(m.base, ta.value); stale(m); select(m); };
     li.onclick = e => {
       const a = e.target.dataset.a; if (!a) return;
       if (a === 'play') preview(m);
       if (a === 'back' || a === 'fwd') {
         const d = a === 'back' ? -3 : 3, len = m.end - m.start;
-        m.start = Math.max(0, Math.min(dur - len, m.start + d)); m.end = m.start + len; m.words = m.wordsP = null;
+        m.start = Math.max(0, Math.min(dur - len, m.start + d)); m.end = m.start + len; m.words = m.wordsP = m.base = null; ta.hidden = true;
         li.querySelector('.t').textContent = `${fmt(m.start)} → ${fmt(m.end)} (${Math.round(len)}s)`; drawWave();
         stale(m); select(m); if (player.paused) player.currentTime = m.start;
       }
       if (a === 'export') exportClip(m, li);
+      if (a === 'edit') {   // show the clip's captions as editable text (written first if needed)
+        if (!ta.hidden) { ta.hidden = true; return; }
+        select(m); e.target.textContent = '… writing';
+        ensureWords(m).then(w => { m.base ??= w.map(x => ({ ...x })); ta.value = m.words.map(x => x.w).join(' '); ta.hidden = false; select(m); }, () => {})
+          .finally(() => e.target.textContent = '✎ Captions');
+      }
+      if (a === 'share' && m.file) navigator.share({ files: [m.file] }).catch(() => {});   // phone share sheet: Save Video, TikTok…
     };
   });
   sel = null;
@@ -388,9 +401,31 @@ function renderList() {
 function stale(m) {
   const dl = m.li?.querySelector('a'); if (!dl || !dl.href) return;
   URL.revokeObjectURL(dl.href); dl.removeAttribute('href'); dl.hidden = true;
+  m.file = null; m.li.querySelector('[data-a=share]').hidden = true;
   m.li.querySelector('.msg').textContent = 'Changed since the last export. Export again.';
 }
-for (const id of ['layout', 'focus', 'caps', 'hl', 'lang']) $('#' + id).addEventListener('input', () => { moments.forEach(stale); drawPreview(); });
+for (const id of ['layout', 'focus', 'caps', 'hl', 'cpos', 'lang']) $('#' + id).addEventListener('input', () => { moments.forEach(stale); drawPreview(); });
+
+// edited caption text -> caption words. Words left untouched keep their timing; a run of changed words shares the time
+// of the words it replaces (text typed where nothing was said gets the gap before the next kept word).
+function retime(orig, text) {
+  const neu = text.trim().split(/\s+/).filter(Boolean), n = orig.length, k = neu.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(k + 1));   // longest common subsequence, from the end
+  for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) L[i][j] = orig[i].w === neu[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = [];
+  const fill = (i0, i1, j0, j1) => {   // new words j0..j1 take the place of old words i0..i1
+    if (j1 === j0) return;
+    const s = i1 > i0 ? orig[i0].s : out.at(-1)?.e ?? 0, e = i1 > i0 ? orig[i1 - 1].e : Math.max(s, orig[i0]?.s ?? s + 0.3 * (j1 - j0));
+    for (let j = j0; j < j1; j++) out.push({ w: neu[j], s: s + (e - s) * (j - j0) / (j1 - j0), e: s + (e - s) * (j - j0 + 1) / (j1 - j0) });
+  };
+  let i = 0, j = 0, i0 = 0, j0 = 0;
+  while (i < n && j < k) {
+    if (orig[i].w === neu[j]) { fill(i0, i, j0, j); out.push({ ...orig[i] }); i0 = ++i; j0 = ++j; }
+    else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+  }
+  fill(i0, n, j0, k);
+  return out;
+}
 
 // carry hook texts over when clips are re-detected (new length, count or mode):
 // each new clip takes the hook of the old clip it overlaps most
@@ -463,12 +498,26 @@ function asrWords(t, audio) {
   return run;
 }
 
+// Whisper times French elisions and hyphenated forms as separate "words" (l | 'ambassadeur, dit | -il): glue them back
+function joinWords(words) {
+  const out = [];
+  for (const w of words) {
+    const p = out.at(-1);
+    // only real elisions (l', d', qu'…), so a quoted word is never glued to its neighbour
+    const stem = p && /^(l|d|j|n|m|t|s|c|qu|jusqu|lorsqu|puisqu|quoiqu)(['’]?)$/i.exec(p.w);
+    const elision = stem && (stem[2] ? /^\p{L}/u.test(w.w) : /^['’]\p{L}/u.test(w.w));
+    if (p && (elision || /^-\p{L}/u.test(w.w))) { p.w += w.w; p.e = w.e; }
+    else out.push({ ...w });
+  }
+  return out;
+}
+
 // audio -> [{w, s, e}] with times relative to the start of `audio`
 async function asrWordsNow(t, audio) {
   const opt = { chunk_length_s: 30, stride_length_s: 5, language: $('#lang').value, task: 'transcribe' };
   try {
     const r = await t(audio, { ...opt, return_timestamps: 'word' });
-    return r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w);
+    return joinWords(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w));
   } catch (e) {
     console.warn('word timestamps failed, falling back to segments', e);
     const r = await t(audio, { ...opt, return_timestamps: true });
@@ -631,7 +680,7 @@ function draw(c, v, m, caps, t) {
     c.font = `900 ${size}px system-ui, sans-serif`;
     while (c.measureText(words.join(' ')).width > 960 && size > 50) c.font = `900 ${size -= 4}px system-ui, sans-serif`;
     c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = size * 0.18;
-    let x = (W - c.measureText(words.join(' ')).width) / 2; const y = H * 0.7;
+    let x = (W - c.measureText(words.join(' ')).width) / 2; const y = H * $('#cpos').value;
     const order = [...words.keys()]; if (RTL.has($('#lang').value)) order.reverse();   // right-to-left scripts: first word on the right
     for (const i of order) {
       const w = g.words[i], txt = words[i], on = t >= w.s && t < (g.words[i + 1]?.s ?? g.e + 0.25);
@@ -670,23 +719,47 @@ function audioTrack() {
 const once = (el, ev) => new Promise(r => el.addEventListener(ev, r, { once: true }));
 const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
 
-async function exportClip(m, li) {
+// Where a finished clip goes. Desktop Chrome/Edge can ask for a file or a folder; elsewhere the browser downloads it,
+// and phones get a Save / Share button (the share sheet saves to Photos or sends to an app).
+const canPick = !!window.showSaveFilePicker, EXT = MIME?.includes('mp4') ? 'mp4' : 'webm';
+const TOUCH = matchMedia('(pointer:coarse)').matches;
+$('#destBox').hidden = !canPick;
+if (localStorage.cm_dest) $('#dest').value = localStorage.cm_dest;
+$('#dest').onchange = () => localStorage.cm_dest = $('#dest').value;
+const askWhere = () => canPick && $('#dest').value === 'ask';
+
+async function exportClip(m, li, dir) {
   if (busy) return;
   if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
-  const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a');
-  busy = true; dl.hidden = true; bar.hidden = false; bar.value = 0;
-  li.querySelectorAll('button,input').forEach(b => b.disabled = true);
+  const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a'), sh = li.querySelector('[data-a=share]');
+  const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${EXT}`;
+  busy = true; dl.hidden = sh.hidden = true; bar.hidden = false; bar.value = 0;
+  li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = true);
   // phones only allow sound and unmuted playback that start from the tap itself: start both now, before any waiting
   const audio = audioTrack(); player.pause();
-  await rv.play().catch(() => {}); rv.pause();
-  let hold, go;
+  const primed = rv.play().catch(() => {});
+  let hold, go, seen, tick, handle = null;
+  const RENDERING = 'Rendering (real time, keep this tab open)…';
   try {
+    // the save dialog must also open from the click itself, so the place is chosen first and the file written at the end
+    if (dir) handle = await dir.getFileHandle(name, { create: true });
+    else if (askWhere()) {
+      try { handle = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'Video', accept: { ['video/' + EXT]: ['.' + EXT] } }] }); }
+      catch (e) { if (e.name === 'AbortError') { msg.textContent = ''; await primed; rv.pause(); return; } }   // dialog cancelled = export cancelled; any other error: plain download
+    }
+    await primed; rv.pause();
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
       caps = groups(await ensureWords(m));
     }
-    msg.textContent = 'Rendering (real time, keep this tab open)…'; crumb('render');
+    // A hidden page gets no video frames to draw while the sound keeps playing: the picture would freeze, the captions
+    // drift and the clip overrun. So the export only runs while the page is visible, and waits otherwise.
+    if (document.hidden) {
+      msg.textContent = 'Waiting: show this tab to start the export';
+      await new Promise(res => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); res(); } }));
+    }
+    msg.textContent = RENDERING; crumb('render');
     rv.currentTime = m.start; await once(rv, 'seeked');
     const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audio]);
     const rec = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: SMALL ? 4e6 : 8e6 }), chunks = [];
@@ -695,6 +768,11 @@ async function exportClip(m, li) {
     // if the video stalls to buffer, stop recording until it plays again: no frozen picture or silent gap in the clip
     hold = () => rec.state === 'recording' && rec.pause(); go = () => rec.state === 'paused' && rec.resume();
     rv.addEventListener('waiting', hold); rv.addEventListener('playing', go);
+    seen = () => {
+      if (document.hidden) { rv.pause(); hold(); msg.textContent = 'Paused: come back to this tab to finish the export'; }
+      else { msg.textContent = RENDERING; rv.play().catch(() => {}); }   // 'playing' restarts the recorder
+    };
+    document.addEventListener('visibilitychange', seen);
     draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
     await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
       const step = () => {
@@ -703,25 +781,39 @@ async function exportClip(m, li) {
         if (rv.currentTime >= m.end) res(); else rv.requestVideoFrameCallback(step);
       };
       rv.requestVideoFrameCallback(step);
+      // second way to notice the end, in case frame callbacks stop coming
+      tick = () => { if (rv.currentTime >= m.end) res(); };
+      rv.addEventListener('timeupdate', tick);
     })]);
     rv.pause();
     if (rec.state !== 'inactive') rec.stop();
     await stopped;
+    m.file = new File(chunks, name, { type: 'video/' + EXT });
     URL.revokeObjectURL(dl.href);
-    dl.href = URL.createObjectURL(new Blob(chunks, { type: MIME }));
-    dl.download = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${MIME.includes('mp4') ? 'mp4' : 'webm'}`;
-    dl.hidden = false; dl.click();
+    dl.href = URL.createObjectURL(m.file); dl.download = name; dl.hidden = false;
+    if (handle) {
+      const w = await handle.createWritable(); await w.write(m.file); await w.close();
+      msg.textContent = `Done ✓ Saved as ${handle.name}`;
+    } else if (TOUCH && navigator.canShare?.({ files: [m.file] })) {
+      sh.hidden = false; msg.textContent = 'Done ✓ Tap Save / Share';   // no auto-download on phones: it would land in Files, not Photos
+    } else { dl.click(); msg.textContent = 'Done ✓ Saved in your Downloads folder'; }
+    handle = null;
     if (!isPro()) bumpUsed();
     syncPro();
-    msg.textContent = 'Done ✓';
   } catch (e) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
   } finally {
+    if (handle) (dir ? dir.removeEntry(name) : handle.remove?.())?.catch(() => {});   // export failed: don't leave the empty file behind
     uncrumb('render'); rv.removeEventListener('waiting', hold); rv.removeEventListener('playing', go);
-    busy = false; bar.hidden = true; li.querySelectorAll('button,input').forEach(b => b.disabled = false);
+    document.removeEventListener('visibilitychange', seen); rv.removeEventListener('timeupdate', tick);
+    busy = false; bar.hidden = true; li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = false);
   }
 }
-$('#all').onclick = async () => { for (const m of moments) { await exportClip(m, m.li); if (!isPro() && usedToday() >= CFG.freePerDay) break; } };
+$('#all').onclick = async () => {
+  let dir;   // one folder for the whole batch instead of a dialog per clip
+  if (askWhere()) { try { dir = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }
+  for (const m of moments) { await exportClip(m, m.li, dir); if (!isPro() && usedToday() >= CFG.freePerDay) break; }
+};
 
 // ---------- free quota & Pro license ----------
 // ponytail: license gate is client-side, so devtools can bypass it; move export behind a server check if piracy shows up
@@ -785,6 +877,10 @@ const named = LANGS.map(c => [c, (() => { try { return langName.of(c === 'jw' ? 
 $('#lang').innerHTML = [...named.slice(0, 8), ...named.slice(8).sort((a, b) => a[1].localeCompare(b[1]))].map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
 if (localStorage.cm_nocaps) $('#caps').value = '0';
 $('#caps').addEventListener('change', () => localStorage.removeItem('cm_nocaps'));
+// the Captions checkbox above the clips is the same switch as the Captions menu in the settings
+const capsOn = $('#capsOn'); capsOn.checked = $('#caps').value === '1';
+capsOn.onchange = () => { $('#caps').value = capsOn.checked ? '1' : '0'; for (const ev of ['input', 'change']) $('#caps').dispatchEvent(new Event(ev, { bubbles: true })); };
+$('#caps').addEventListener('input', () => capsOn.checked = $('#caps').value === '1');
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');

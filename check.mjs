@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery'];
-const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks, recovery } =
+const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime'];
+const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -105,4 +105,21 @@ assert.equal(recovery('render', { small: true }).flag, undefined, 'nothing light
 assert.equal(recovery('podcast', { lite: true }).flag, undefined);
 for (const st of ['load', 'podcast', 'captions', 'render']) assert.ok(recovery(st, { lite: true, small: true }).text.length > 40, st + ' explains itself');
 assert.equal(recovery('whatever', {}).text, '');
+// ---- French elisions and hyphenated forms are shown as one word ----
+const jw = joinWords([w('Moscou', 0), w('convoque', .4), w('l', .8), w("'ambassadeur", .9), w('qu', 1.5), w("'aucun", 1.6), w('dit', 2), w('-il', 2.2), w("c'", 2.6), w('est', 2.7), w("'quoted'", 3), w("don't", 3.4)]);
+assert.deepEqual(jw.map(x => x.w), ['Moscou', 'convoque', "l'ambassadeur", "qu'aucun", 'dit-il', "c'est", "'quoted'", "don't"]);
+assert.ok(jw[2].s === 0.8 && Math.abs(jw[2].e - 1.2) < 1e-9, 'the joined word spans both parts');
+// ---- editing caption text keeps the timing ----
+const base = [w('Musclou', 0), w('convoque', 1), w("l'ambosadeur", 2), w('de', 3), w('France', 4)];
+const fixed = retime(base, "Moscou convoque l'ambassadeur de France");
+assert.deepEqual(fixed.map(x => [x.w, x.s]), [['Moscou', 0], ['convoque', 1], ["l'ambassadeur", 2], ['de', 3], ['France', 4]], 'a corrected word keeps its own slot');
+const split = retime(base, "Moscou convoque l' ambassadeur de France");   // one word became two
+assert.deepEqual(split.map(x => x.w), ['Moscou', 'convoque', "l'", 'ambassadeur', 'de', 'France']);
+assert.ok(split[2].s === 2 && Math.abs(split[3].e - 2.3) < 1e-9 && split[4].s === 3, 'two words share the slot of the one they replace');
+const cut = retime(base, 'convoque de France');
+assert.deepEqual(cut.map(x => [x.w, x.s]), [['convoque', 1], ['de', 3], ['France', 4]], 'deleted words leave the others in place');
+assert.deepEqual(retime(base, '   '), [], 'emptied text = no captions for this clip');
+const added = retime(base, "Musclou convoque vite l'ambosadeur de France");
+assert.ok(added[2].w === 'vite' && added[2].s >= 1.3 && added[2].e <= 2 + 1e-9, 'an added word sits in the gap before the next one');
+for (const r of [fixed, split, cut, added]) for (let q = 1; q < r.length; q++) assert.ok(r[q].s >= r[q - 1].s, 'words stay in time order');
 console.log('ok');
