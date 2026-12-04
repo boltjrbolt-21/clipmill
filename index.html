@@ -220,7 +220,7 @@ function detect() {
   if (!pcm) return;
   moments = pick(z, dur, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null }));
   renderList(); drawWave();
-  status(`${moments.length} moments found in ${fmt(dur)} of video. Preview, add a hook, export.`);
+  status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
 }
 $('#len').onchange = $('#count').onchange = () => !busy && detect();
 
@@ -286,7 +286,7 @@ function asr() {
 
 async function transcribe(m) {
   const t = await asr();
-  status(`${moments.length} moments found in ${fmt(dur)} of video. Preview, add a hook, export.`);
+  status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
   const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
   const opt = { chunk_length_s: 30, stride_length_s: 5, language: $('#lang').value, task: 'transcribe' };
   try {
