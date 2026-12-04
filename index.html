@@ -9,13 +9,14 @@
 <style>
 :root{--bg:#0d0d10;--card:#17171c;--line:#2a2a33;--txt:#f2f2f5;--mut:#9a9aa8;--acc:#ffe14d;--acc2:#ff4d6d}
 *{box-sizing:border-box}
+[hidden]{display:none!important}   /* .btn / .row set display, which would otherwise override the hidden attribute */
 body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--acc)}
 header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#0d0d10ee;backdrop-filter:blur(8px);z-index:5}
 .logo{font-weight:900;font-size:20px;letter-spacing:-.5px}.logo span{color:var(--acc)}
 header nav{margin-left:auto;display:flex;gap:18px;align-items:center}
 header nav a{color:var(--mut);text-decoration:none}
-@media(max-width:600px){header nav a{display:none}}
+@media(max-width:600px){header{position:static;flex-wrap:wrap;gap:8px;padding:10px 16px}header nav{width:100%;margin:0;gap:10px;justify-content:space-between}header nav a{font-size:14px}}
 button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:10px;padding:8px 14px;cursor:pointer;text-decoration:none;display:inline-block}
 button:hover,.btn:hover{border-color:#555}
 button:disabled{opacity:.5;cursor:default}
@@ -33,9 +34,21 @@ h1 em{font-style:normal;color:var(--acc)}
 .chips span{border:1px solid var(--line);border-radius:99px;padding:4px 12px}
 #studio{padding:24px 0}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:20px}
-@media(max-width:900px){.grid{grid-template-columns:1fr}}
+@media(max-width:900px){.grid{grid-template-columns:1fr}
+  /* phone: player, waveform, then the moments, settings last (no long scroll past the settings) */
+  .grid>.panel:first-child{display:contents}
+  .stage{order:1}#wave{order:2;margin-top:-10px}.grid>.panel:last-child{order:3}
+  .settings{order:4;margin-top:0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}}
+.coarse{display:none}
+@media(pointer:coarse){.fine{display:none}.coarse{display:inline}}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
-#player{width:100%;max-height:420px;background:#000;border-radius:10px}
+.stage{display:flex;gap:12px;align-items:flex-start}
+.stage>div{flex:1;min-width:0}
+#player{width:100%;max-height:420px;background:#000;border-radius:10px;display:block}
+.pvbox{flex:0 0 auto!important;text-align:center}
+#pv{height:420px;aspect-ratio:9/16;background:#000;border-radius:10px;display:block}
+.cap{font-size:12px;color:var(--mut);margin-top:4px}
+@media(max-width:700px){#pv{height:220px}.stage{align-items:center}}   /* phone: source and preview stay side by side, so the moments list is not pushed below the fold */
 #wave{width:100%;height:70px;display:block;margin-top:10px;cursor:pointer;border-radius:6px;background:#111}
 .settings{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px}
 .settings label{font-size:13px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
@@ -77,16 +90,19 @@ dialog::backdrop{background:#000a}
 <main>
 <section id="hero">
   <h1>Long video in.<br><em>Viral vertical clips</em> out.</h1>
-  <p class="sub">Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips with animated captions. Everything runs on your computer.</p>
+  <p class="sub">Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips with animated captions. Everything runs on your device.</p>
   <label id="drop"><input id="file" type="file" accept="video/*" hidden>
-    <b>Drop a video here or click to choose</b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
+    <b><span class="fine">Drop a video here or click to choose</span><span class="coarse">Tap to choose a video</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
   <div class="chips"><span>No upload</span><span>No credits, no minutes</span><span>Captions in 99 languages</span><span>No sign-up</span></div>
 </section>
 
 <section id="studio" hidden>
   <div class="grid">
     <div class="panel">
-      <video id="player" controls playsinline></video>
+      <div class="stage">
+        <div><video id="player" controls playsinline></video><div class="cap">Source video</div></div>
+        <div class="pvbox"><canvas id="pv" width="360" height="640"></canvas><div class="cap" id="pvcap">Export preview</div></div>
+      </div>
       <canvas id="wave" title="Loudness. Yellow = detected moments. Click to seek."></canvas>
       <div class="settings">
         <label>Find moments by<select id="mode"><option value="peaks" selected>Audio peaks (fast)</option><option value="podcast">Podcast: what's said</option></select></label>
@@ -95,12 +111,12 @@ dialog::backdrop{background:#000a}
         <label>Layout<select id="layout"><option value="blur">Fit + blurred background</option><option value="crop">Fill (crop)</option></select></label>
         <label>Crop focus <input id="focus" type="range" min="0" max="100" value="50"></label>
         <label>Captions<select id="caps"><option value="1">Animated captions</option><option value="0">No captions</option></select></label>
-        <label>Speech language<select id="lang"><option value="en">English</option><option value="fr">French</option><option value="es">Spanish</option><option value="pt">Portuguese</option><option value="de">German</option><option value="it">Italian</option><option value="ar">Arabic</option><option value="tr">Turkish</option></select></label>
+        <label>Speech language<select id="lang"></select></label>
         <label>Caption color<select id="hl"><option value="#FFE14D">Yellow</option><option value="#4DFF88">Green</option><option value="#FF4D6D">Red</option><option value="#4DC3FF">Blue</option></select></label>
       </div>
     </div>
     <div class="panel">
-      <div class="row" style="justify-content:space-between"><b>Detected moments</b><button id="all" class="primary sm">Export all</button></div>
+      <div class="row" style="justify-content:space-between"><b>Detected moments</b><span class="t" id="left"></span><button id="all" class="primary sm">Export all</button></div>
       <div id="status"></div>
       <div id="anal" class="row" hidden><progress id="aprog" max="1" value="0" style="flex:1"></progress><button id="cancel" class="sm">Cancel</button></div>
       <div id="fallback" class="row" hidden style="margin-bottom:8px"><button id="toPeaks" class="sm">Use Audio peaks instead</button></div>
@@ -134,7 +150,7 @@ dialog::backdrop{background:#000a}
   <details><summary>Can I use it for clipping campaigns?</summary><p>Yes, that's what it's built for. Always follow each campaign's rules (allowed footage, required tags, disclosure).</p></details>
   <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on desktop works best (fast captions with WebGPU, MP4 export). Keep the tab visible while a clip exports: it renders in real time.</p></details>
 </section>
-<footer>ClipMill · Your files never leave your computer.</footer>
+<footer>ClipMill · Your files never leave your device.</footer>
 </main>
 
 <dialog id="proDlg">
@@ -184,7 +200,7 @@ async function load(f) {
   $('#studio').hidden = false; $('#studio').scrollIntoView({ behavior: 'smooth' });
   if (analysing) cancelled = true;   // a new file replaces any analysis still running
   srcWords = null; srcKey = ''; gen++;
-  moments = []; renderList(); status('Reading the audio… (stays on your computer)');
+  moments = []; renderList(); status('Reading the audio… (stays on your device)');
   try {
     const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
     pcm = buf.getChannelData(0); dur = buf.duration;
@@ -229,7 +245,7 @@ function detect() {
   if (!pcm) return;
   $('#fallback').hidden = true;
   if ($('#mode').value === 'podcast') return podcastDetect();
-  moments = pick(z, dur, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null }));
+  moments = keepHooks(moments, pick(z, dur, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null })));
   renderList(); drawWave();
   status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
 }
@@ -254,7 +270,7 @@ async function transcribeAll(onProgress) {
 
 async function podcastDetect() {
   if (analysing) return;
-  const key = `${pcm.length}|${$('#lang').value}`, g = gen;
+  const key = `${pcm.length}|${$('#lang').value}`, g = gen, olds = moments;
   if (srcKey !== key) {
     analysing = true; cancelled = false; srcWords = null;
     moments = []; renderList(); drawWave();
@@ -278,7 +294,7 @@ async function podcastDetect() {
   if ($('#mode').value !== 'podcast') return;   // user switched back to Audio peaks during the analysis: keep the cache, show nothing
   const r = podcastPick(srcWords, z, dur, +$('#len').value, +$('#count').value);
   if (r.error) { moments = []; renderList(); drawWave(); status(r.error); $('#fallback').hidden = false; return; }
-  moments = r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true }));
+  moments = keepHooks(olds, r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true })));
   renderList(); drawWave();
   status(`${moments.length} moment${moments.length > 1 ? 's' : ''} picked from what's said (${srcWords.length} words). Ranked by simple text cues: check them before posting.`);
 }
@@ -311,24 +327,61 @@ function renderList() {
       <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
       <div class="row"><button class="primary sm" data-a="export">Export clip</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
       <progress max="1" value="0" hidden></progress>`;
-    const inp = li.querySelector('input'); inp.value = m.hook; inp.oninput = () => m.hook = inp.value;
+    m.li = li; ol.append(li);
+    const inp = li.querySelector('input'); inp.value = m.hook;
+    inp.oninput = () => { m.hook = inp.value; stale(m); select(m); };
+    inp.onfocus = () => select(m);
     li.onclick = e => {
       const a = e.target.dataset.a; if (!a) return;
-      if (a === 'play') preview(m, li);
+      if (a === 'play') preview(m);
       if (a === 'back' || a === 'fwd') {
         const d = a === 'back' ? -3 : 3, len = m.end - m.start;
-        m.start = Math.max(0, Math.min(dur - len, m.start + d)); m.end = m.start + len; m.words = null;
+        m.start = Math.max(0, Math.min(dur - len, m.start + d)); m.end = m.start + len; m.words = m.wordsP = null;
         li.querySelector('.t').textContent = `${fmt(m.start)} → ${fmt(m.end)} (${Math.round(len)}s)`; drawWave();
+        stale(m); select(m); if (player.paused) player.currentTime = m.start;
       }
       if (a === 'export') exportClip(m, li);
     };
-    m.li = li; ol.append(li);
   });
+  sel = null;
+  if (moments[0]) { select(moments[0]); if (player.paused) player.currentTime = moments[0].start; } else drawPreview();
 }
 
-function preview(m, li) {
-  document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === li));
-  player.currentTime = m.start; player.play();
+// the clip changed after its export: the old file must not be offered any more
+function stale(m) {
+  const dl = m.li?.querySelector('a'); if (!dl || !dl.href) return;
+  URL.revokeObjectURL(dl.href); dl.removeAttribute('href'); dl.hidden = true;
+  m.li.querySelector('.msg').textContent = 'Changed since the last export. Export again.';
+}
+for (const id of ['layout', 'focus', 'caps', 'hl', 'lang']) $('#' + id).addEventListener('input', () => { moments.forEach(stale); drawPreview(); });
+
+// carry hook texts over when clips are re-detected (new length, count or mode):
+// each new clip takes the hook of the old clip it overlaps most
+function keepHooks(olds, news) {
+  const left = olds.filter(o => o.hook);
+  for (const n of news) {
+    let best = null, most = 0;
+    for (const o of left) { const ov = Math.min(o.end, n.end) - Math.max(o.start, n.start); if (ov > most) { most = ov; best = o; } }
+    if (best) { n.hook = best.hook; left.splice(left.indexOf(best), 1); }
+  }
+  return news;
+}
+
+let sel = null;   // the clip shown in the vertical export preview
+function select(m) {
+  sel = m;
+  document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === m.li));
+  $('#pvcap').textContent = `Export preview · clip #${moments.indexOf(m) + 1}`;
+  drawPreview();
+}
+
+function preview(m) {
+  select(m);
+  if ($('#caps').value === '1' && !m.words) {   // captions appear in the preview as soon as they are written
+    $('#pvcap').textContent += ' · writing captions…';
+    ensureWords(m).then(() => sel === m && select(m), () => {});
+  }
+  player.currentTime = m.start; player.play().catch(() => {});   // rejected when another click pauses it right away
   player.ontimeupdate = () => { if (player.currentTime >= m.end) { player.pause(); player.ontimeupdate = null; } };
 }
 
@@ -352,8 +405,25 @@ async function transcribe(m) {
   return asrWords(t, pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)));
 }
 
+// a clip's caption words; one transcription at most, shared by the preview and the export
+function ensureWords(m) {
+  if (m.words) return Promise.resolve(m.words);
+  // Podcast clips reuse the source transcript, re-timed to the clip; Audio peaks clips transcribe just the clip
+  if (m.podcast && srcWords) return Promise.resolve(m.words = shiftWords(srcWords, m.start, m.end));
+  const p = m.wordsP ??= transcribe(m).then(w => { if (m.wordsP === p) m.words = w; return w; }, e => { if (m.wordsP === p) m.wordsP = null; throw e; });
+  return p;
+}
+
+// the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap)
+let asrLock = Promise.resolve();
+function asrWords(t, audio) {
+  const run = asrLock.then(() => asrWordsNow(t, audio));
+  asrLock = run.catch(() => {});
+  return run;
+}
+
 // audio -> [{w, s, e}] with times relative to the start of `audio`
-async function asrWords(t, audio) {
+async function asrWordsNow(t, audio) {
   const opt = { chunk_length_s: 30, stride_length_s: 5, language: $('#lang').value, task: 'transcribe' };
   try {
     const r = await t(audio, { ...opt, return_timestamps: 'word' });
@@ -482,52 +552,66 @@ const W = 1080, H = 1920, rc = document.createElement('canvas'); rc.width = W; r
 const cx = rc.getContext('2d'), bg = document.createElement('canvas'); bg.width = 72; bg.height = 128;
 const bx = bg.getContext('2d');
 
-function cover(c, w, h, focus = 0.5) {
-  const vw = rv.videoWidth, vh = rv.videoHeight, s = Math.max(w / vw, h / vh), sw = w / s, sh = h / s;
-  c.drawImage(rv, (vw - sw) * focus, (vh - sh) / 2, sw, sh, 0, 0, w, h);
+function cover(c, v, w, h, focus = 0.5) {
+  const vw = v.videoWidth, vh = v.videoHeight, s = Math.max(w / vw, h / vh), sw = w / s, sh = h / s;
+  c.drawImage(v, (vw - sw) * focus, (vh - sh) / 2, sw, sh, 0, 0, w, h);
 }
 
-function wrap(text, maxW) {
+function wrap(c, text, maxW) {
   const lines = []; let line = '';
-  for (const w of text.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (cx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  for (const w of text.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
   return line ? [...lines, line] : lines;
 }
 
-function draw(m, caps, t) {
-  const vw = rv.videoWidth, vh = rv.videoHeight;
-  if ($('#layout').value === 'crop') cover(cx, W, H, $('#focus').value / 100);
+const RTL = new Set(['ar', 'he', 'fa', 'ur', 'ps', 'sd', 'yi']);
+
+// one 1080x1920 frame of clip m at clip time t, from video v onto context c (the export canvas or the scaled preview)
+function draw(c, v, m, caps, t) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if ($('#layout').value === 'crop') cover(c, v, W, H, $('#focus').value / 100);
   else {
-    bx.filter = 'blur(3px)'; cover(bx, bg.width, bg.height); cx.imageSmoothingQuality = 'high';
-    cx.drawImage(bg, -40, -40, W + 80, H + 80); cx.fillStyle = '#0006'; cx.fillRect(0, 0, W, H);
+    bx.filter = 'blur(3px)'; cover(bx, v, bg.width, bg.height); c.imageSmoothingQuality = 'high';
+    c.drawImage(bg, -40, -40, W + 80, H + 80); c.fillStyle = '#0006'; c.fillRect(0, 0, W, H);
     const h = Math.min(H, W * vh / vw), w = h * vw / vh;
-    cx.drawImage(rv, (W - w) / 2, (H - h) / 2 - (h < H * 0.6 ? 90 : 0), w, h);
+    c.drawImage(v, (W - w) / 2, (H - h) / 2 - (h < H * 0.6 ? 90 : 0), w, h);
   }
   if (m.hook) {
-    cx.font = '800 62px system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    const lines = wrap(m.hook, 860), lh = 78, top = 250;
-    const bw = Math.max(...lines.map(l => cx.measureText(l).width)) + 70;
-    cx.fillStyle = '#fff'; cx.beginPath(); cx.roundRect((W - bw) / 2, top - 30, bw, lines.length * lh + 60 - 18, 22); cx.fill();
-    cx.fillStyle = '#111'; lines.forEach((l, i) => cx.fillText(l, W / 2, top + lh / 2 - 6 + i * lh));
+    c.font = '800 62px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const lines = wrap(c, m.hook, 860), lh = 78, top = 250;
+    const bw = Math.max(...lines.map(l => c.measureText(l).width)) + 70;
+    c.fillStyle = '#fff'; c.beginPath(); c.roundRect((W - bw) / 2, top - 30, bw, lines.length * lh + 60 - 18, 22); c.fill();
+    c.fillStyle = '#111'; lines.forEach((l, i) => c.fillText(l, W / 2, top + lh / 2 - 6 + i * lh));
   }
   const g = caps?.find(g => t >= g.s && t <= g.e + 0.25);
   if (g) {
     const words = g.words.map(w => w.w.toUpperCase()); let size = 92;
-    cx.font = `900 ${size}px system-ui, sans-serif`;
-    while (cx.measureText(words.join(' ')).width > 960 && size > 50) cx.font = `900 ${size -= 4}px system-ui, sans-serif`;
-    cx.textAlign = 'left'; cx.textBaseline = 'middle'; cx.lineJoin = 'round'; cx.lineWidth = size * 0.18;
-    let x = (W - cx.measureText(words.join(' ')).width) / 2; const y = H * 0.7;
-    g.words.forEach((w, i) => {
-      const txt = words[i], on = t >= w.s && t < (g.words[i + 1]?.s ?? g.e + 0.25);
-      cx.strokeStyle = '#000'; cx.strokeText(txt, x, y);
-      cx.fillStyle = on ? $('#hl').value : '#fff'; cx.fillText(txt, x, y);
-      x += cx.measureText(txt + ' ').width;
-    });
+    c.font = `900 ${size}px system-ui, sans-serif`;
+    while (c.measureText(words.join(' ')).width > 960 && size > 50) c.font = `900 ${size -= 4}px system-ui, sans-serif`;
+    c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = size * 0.18;
+    let x = (W - c.measureText(words.join(' ')).width) / 2; const y = H * 0.7;
+    const order = [...words.keys()]; if (RTL.has($('#lang').value)) order.reverse();   // right-to-left scripts: first word on the right
+    for (const i of order) {
+      const w = g.words[i], txt = words[i], on = t >= w.s && t < (g.words[i + 1]?.s ?? g.e + 0.25);
+      c.strokeStyle = '#000'; c.strokeText(txt, x, y);
+      c.fillStyle = on ? $('#hl').value : '#fff'; c.fillText(txt, x, y);
+      x += c.measureText(txt + ' ').width;
+    }
   }
   if (!isPro()) {
-    cx.font = '700 38px system-ui, sans-serif'; cx.textAlign = 'center'; cx.fillStyle = '#ffffffaa';
-    cx.fillText('Made with ClipMill', W / 2, H - 140);
+    c.font = '700 38px system-ui, sans-serif'; c.textAlign = 'center'; c.fillStyle = '#ffffffaa';
+    c.fillText('Made with ClipMill', W / 2, H - 140);
   }
 }
+
+// live vertical preview: the same draw() as the export, fed by the visible player, scaled down
+const pv = $('#pv'), pc = pv.getContext('2d'); pc.scale(pv.width / W, pv.height / H);
+function drawPreview() {
+  if (!player.videoWidth) return;
+  const t = sel ? player.currentTime - sel.start : -1;
+  const inClip = sel && t >= 0 && player.currentTime <= sel.end;
+  draw(pc, player, sel || { hook: '' }, inClip && $('#caps').value === '1' && sel.words ? groups(sel.words) : null, t);
+}
+(function loop() { drawPreview(); player.requestVideoFrameCallback(loop); })();   // fires on every new frame: playback and seeks
 
 let audioDest;
 function audioTrack() {
@@ -548,14 +632,12 @@ async function exportClip(m, li) {
   if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a');
   busy = true; dl.hidden = true; bar.hidden = false; bar.value = 0;
-  li.querySelectorAll('button').forEach(b => b.disabled = true);
+  li.querySelectorAll('button,input').forEach(b => b.disabled = true);
   try {
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
-      // Podcast clips reuse the source transcript, re-timed to the clip; Audio peaks clips transcribe just the clip
-      m.words ??= m.podcast && srcWords ? shiftWords(srcWords, m.start, m.end) : await transcribe(m);
-      caps = groups(m.words);
+      caps = groups(await ensureWords(m));
     }
     msg.textContent = 'Rendering (real time, keep this tab open)…';
     rv.currentTime = m.start; await once(rv, 'seeked');
@@ -563,11 +645,11 @@ async function exportClip(m, li) {
     const rec = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: 8e6 }), chunks = [];
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = once(rec, 'stop');
-    draw(m, caps, 0); rec.start(1000); await rv.play();
+    draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
     await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
       const step = () => {
         const t = rv.currentTime - m.start;
-        draw(m, caps, t); bar.value = t / (m.end - m.start);
+        draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start);
         if (rv.currentTime >= m.end) res(); else rv.requestVideoFrameCallback(step);
       };
       rv.requestVideoFrameCallback(step);
@@ -579,11 +661,12 @@ async function exportClip(m, li) {
     dl.download = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${MIME.includes('mp4') ? 'mp4' : 'webm'}`;
     dl.hidden = false; dl.click();
     if (!isPro()) bumpUsed();
+    syncPro();
     msg.textContent = 'Done ✓';
   } catch (e) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
   } finally {
-    busy = false; bar.hidden = true; li.querySelectorAll('button').forEach(b => b.disabled = false);
+    busy = false; bar.hidden = true; li.querySelectorAll('button,input').forEach(b => b.disabled = false);
   }
 }
 $('#all').onclick = async () => { for (const m of moments) { await exportClip(m, m.li); if (!isPro() && usedToday() >= CFG.freePerDay) break; } };
@@ -617,7 +700,11 @@ if (isPro() && Date.now() - (+localStorage.cm_checked || 0) > 7 * 864e5)
   validate(localStorage.cm_key).then(ok => { if (ok) localStorage.cm_checked = Date.now(); else { delete localStorage.cm_key; syncPro(); } }).catch(() => {});
 
 function openPro(text) { if (text) $('#proMsg').textContent = text; $('#proDlg').showModal(); }
-function syncPro() { $('#proBtn').textContent = isPro() ? 'Pro ✓' : 'Go Pro'; }
+function syncPro() {
+  $('#proBtn').textContent = isPro() ? 'Pro ✓' : 'Go Pro';
+  const n = Math.max(0, CFG.freePerDay - usedToday());
+  $('#left').textContent = isPro() ? '' : `${n} free export${n === 1 ? '' : 's'} left today`;
+}
 $('#proBtn').onclick = () => openPro();
 document.querySelectorAll('.buy').forEach(a => {
   const u = CFG.checkout[a.dataset.plan];
@@ -639,6 +726,11 @@ async function autoActivate(tok) {
   localStorage.cm_key = key; localStorage.cm_checked = Date.now(); syncPro();
   openPro('Thank you! Pro is active in this browser. Your license key is also in your Polar email, for your other computers.');
 }
+// every language Whisper transcribes (99); the most used first, the rest by name
+const LANGS = 'en fr es pt de it ar tr zh ru ko ja pl ca nl sv id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su'.split(' ');
+const langName = new Intl.DisplayNames(['en'], { type: 'language' });
+const named = LANGS.map(c => [c, (() => { try { return langName.of(c === 'jw' ? 'jv' : c); } catch { return c; } })()]);
+$('#lang').innerHTML = [...named.slice(0, 8), ...named.slice(8).sort((a, b) => a[1].localeCompare(b[1]))].map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');

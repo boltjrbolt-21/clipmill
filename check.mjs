@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick'];
-const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick } =
+const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks'];
+const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -88,4 +88,13 @@ assert.ok(scoreClip(looped, 0).score < scoreClip(sents, 0).score, 'garbled trans
 
 // not enough speech -> explained error, no silent fallback
 assert.match(podcastPick(loudBit, zKey, 120, 35, 3).error, /Not enough speech/);
+// ---- hook texts survive a change of clip length / count / mode ----
+const olds = [{ start: 100, end: 135, hook: 'A' }, { start: 300, end: 335, hook: '' }, { start: 500, end: 535, hook: 'C' }];
+const news = keepHooks(olds, [{ start: 490, end: 550, hook: '' }, { start: 90, end: 150, hook: '' }, { start: 290, end: 350, hook: '' }, { start: 700, end: 760, hook: '' }]);
+assert.deepEqual(news.map(n => n.hook), ['C', 'A', '', ''], 'each new clip takes the hook of the old clip it overlaps');
+assert.deepEqual(keepHooks([{ start: 0, end: 30, hook: 'X' }], [{ start: 5, end: 25, hook: '' }, { start: 20, end: 40, hook: '' }]).map(n => n.hook), ['X', ''], 'a hook is reused once');
+
+// ---- the language menu really offers Whisper's 99 languages ----
+assert.equal(new Set(src.match(/const LANGS = '([^']+)'/)[1].split(' ')).size, 99);
+assert.ok(/\[hidden\]\{display:none!important\}/.test(src), 'hidden attribute wins over .btn/.row display');
 console.log('ok');
