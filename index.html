@@ -138,7 +138,7 @@ dialog::backdrop{background:#000a}
   <p id="proMsg" style="color:var(--mut)">Unlimited clips, no watermark.</p>
   <p><a class="btn primary buy" data-plan="monthly" href="#">$9 / month</a> <a class="btn buy" data-plan="lifetime" href="#">$39 lifetime</a></p>
   <p style="margin-bottom:6px">Already bought? Paste your license key:</p>
-  <div class="row"><input id="key" type="text" placeholder="XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
+  <div class="row"><input id="key" type="text" placeholder="CLIPMILL-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
   <p id="keyMsg" class="t"></p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
@@ -146,10 +146,13 @@ dialog::backdrop{background:#000a}
 <video id="rv" playsinline preload="auto"></video>
 
 <script type="module">
-// ===== Fill these after creating the Lemon Squeezy store (see VENDRE.md) =====
+// ===== Payments: Polar (polar.sh/dashboard/clipmill) =====
 const CFG = {
-  checkout: { monthly: '', lifetime: '' },  // Lemon Squeezy checkout URLs
-  storeId: 0,                               // Lemon Squeezy store id, so keys from other stores are refused
+  checkout: {
+    monthly: 'https://buy.polar.sh/polar_cl_wALRA3UC5okaHTBS9Wgmhp8Ub41U6Rwn1QqCG4BZkBz',
+    lifetime: 'https://buy.polar.sh/polar_cl_F2SsaTfukPdgO7mGPrvmmuMBljZTL0Gddo9kC4NpKpR',
+  },
+  orgId: '35d85b52-9ef4-41e9-b2af-7b31461327af',  // only keys issued by this Polar organization unlock Pro
   freePerDay: 3,
   model: 'onnx-community/whisper-base_timestamped',
 };
@@ -432,11 +435,13 @@ const bumpUsed = () => { localStorage.cm_n = usedToday() + 1; localStorage.cm_da
 const isPro = () => !!localStorage.cm_key;
 
 async function validate(key) {
-  const r = await fetch('https://api.lemonsqueezy.com/v1/licenses/validate', {
-    method: 'POST', headers: { Accept: 'application/json' }, body: new URLSearchParams({ license_key: key }),
+  const r = await fetch('https://api.polar.sh/v1/customer-portal/license-keys/validate', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, organization_id: CFG.orgId }),
   });
+  if (r.status === 404 || r.status === 422) return false;   // unknown key (or not ours)
+  if (!r.ok) throw new Error('license server ' + r.status);   // outage: caller keeps Pro
   const j = await r.json();
-  return j.valid && (!CFG.storeId || j.meta?.store_id === CFG.storeId);
+  return j.status === 'granted' && (!j.expires_at || new Date(j.expires_at) > new Date());
 }
 $('#activate').onclick = async () => {
   const key = $('#key').value.trim(); if (!key) return;
@@ -458,6 +463,8 @@ document.querySelectorAll('.buy').forEach(a => {
   if (u) a.href = u; else a.onclick = e => { e.preventDefault(); alert('Checkout opens soon. Use the free plan meanwhile!'); };
 });
 syncPro();
+if (new URLSearchParams(location.search).has('bought') && !isPro())   // back from Polar checkout
+  openPro('Thank you! Your license key is in your purchase email from Polar. Paste it below to unlock Pro.');
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
