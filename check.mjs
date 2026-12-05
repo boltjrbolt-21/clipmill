@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime'];
-const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime } =
+const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd'];
+const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -122,4 +122,10 @@ assert.deepEqual(retime(base, '   '), [], 'emptied text = no captions for this c
 const added = retime(base, "Musclou convoque vite l'ambosadeur de France");
 assert.ok(added[2].w === 'vite' && added[2].s >= 1.3 && added[2].e <= 2 + 1e-9, 'an added word sits in the gap before the next one');
 for (const r of [fixed, split, cut, added]) for (let q = 1; q < r.length; q++) assert.ok(r[q].s >= r[q - 1].s, 'words stay in time order');
+// ---- a silent tail is left out of the clips ----
+const loudThenSilent = [...new Array(67).fill(0.05), ...new Array(70).fill(0.0004)];   // 33.5 s of sound, then 35 s of silence
+assert.ok(Math.abs(soundEnd(loudThenSilent, 68.5) - 34.1) < 1e-9, 'ends just after the last sound');
+assert.equal(soundEnd(new Array(100).fill(0.05), 50), 50, 'sound to the end: nothing trimmed');
+assert.equal(soundEnd(new Array(100).fill(0.001), 50), 50, 'a quiet recording is not mistaken for silence');
+assert.deepEqual(pick(new Array(137).fill(0), soundEnd(loudThenSilent, 68.5), 90, 8), [{ start: 0, end: 34.1, score: 99 }], 'whole-video clip stops where the sound stops');
 console.log('ok');

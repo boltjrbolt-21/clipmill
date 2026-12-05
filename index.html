@@ -188,7 +188,7 @@ const CFG = {
 };
 const $ = s => document.querySelector(s);
 const SR = 16000;
-let pcm, dur = 0, moments = [], z = [], busy = false;
+let pcm, dur = 0, live = 0, moments = [], z = [], busy = false;   // live: where the sound really ends
 const player = $('#player'), rv = $('#rv'), wave = $('#wave');
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const status = t => $('#status').textContent = t;
@@ -200,7 +200,7 @@ const status = t => $('#status').textContent = t;
 const PHONE = matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 700;
 const crumb = s => { try { if (s) localStorage.cm_step = s; else localStorage.removeItem('cm_step'); } catch {} };
 const uncrumb = s => { if (localStorage.cm_step === s) crumb(); };
-const LITE = () => PHONE || !!localStorage.cm_lite;
+const LITE = () => !!localStorage.cm_lite;   // set once the normal caption model has run this device out of memory
 
 // the page died during `step`; f = fallbacks already on -> the flag to set (if any) and what to tell the user
 function recovery(step, f) {
@@ -267,6 +267,16 @@ function analyse() {
   const mean = sm.reduce((a, b) => a + b, 0) / sm.length;
   const sd = Math.sqrt(sm.reduce((a, v) => a + (v - mean) ** 2, 0) / sm.length) || 1;
   z = sm.map(v => (v - mean) / sd);
+  live = soundEnd(rms, dur);
+}
+
+// end of the last audible half-second (+ a short breath). A silent tail (app outro, padded audio track) is left out of
+// the clips; if nearly everything is "silent" the recording is just quiet, so the whole length counts.
+function soundEnd(rms, dur) {
+  let i = rms.length - 1;
+  while (i > 0 && rms[i] < 0.003) i--;
+  const end = Math.min(dur, (i + 1) / 2 + 0.6);
+  return end < dur * 0.2 ? dur : end;
 }
 
 function pick(z, dur, len, n) {
@@ -289,7 +299,7 @@ function detect() {
   if (!pcm) return;
   $('#fallback').hidden = true;
   if ($('#mode').value === 'podcast') return podcastDetect();
-  moments = keepHooks(moments, pick(z, dur, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null })));
+  moments = keepHooks(moments, pick(z, live, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null })));
   renderList(); drawWave();
   status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
 }
@@ -336,7 +346,7 @@ async function podcastDetect() {
     }
   }
   if ($('#mode').value !== 'podcast') return;   // user switched back to Audio peaks during the analysis: keep the cache, show nothing
-  const r = podcastPick(srcWords, z, dur, +$('#len').value, +$('#count').value);
+  const r = podcastPick(srcWords, z, live, +$('#len').value, +$('#count').value);
   if (r.error) { moments = []; renderList(); drawWave(); status(r.error); $('#fallback').hidden = false; return; }
   moments = keepHooks(olds, r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true })));
   renderList(); drawWave();
@@ -466,8 +476,8 @@ let asrP;
 function asr() {
   return asrP ??= (async () => {
     const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
-    const lite = LITE();   // light model, and no WebGPU: its full-precision encoder is the memory-hungry part
-    const gpu = !lite && !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
+    const lite = LITE();   // the light model gets French badly wrong (measured), so it is only the fallback after a crash
+    const gpu = !lite && !PHONE && !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
     return pipeline('automatic-speech-recognition', lite ? CFG.modelLite : CFG.model, {
       device: gpu ? 'webgpu' : 'wasm',
       // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
@@ -713,14 +723,53 @@ let audioDest;
 function audioTrack() {
   if (!audioDest) {
     const ac = new AudioContext(); audioDest = ac.createMediaStreamDestination();
-    ac.createMediaElementSource(rv).connect(audioDest);   // routed only to the recording, not the speakers
-    audioDest.ac = ac;
+    const delay = ac.createDelay(2); delay.delayTime.value = lagFix();
+    ac.createMediaElementSource(rv).connect(delay).connect(audioDest);   // routed only to the recording, not the speakers
+    audioDest.ac = ac; audioDest.delay = delay;
   }
   audioDest.ac.resume();
   return audioDest.stream.getAudioTracks();
 }
 
 const once = (el, ev) => new Promise(r => el.addEventListener(ev, r, { once: true }));
+
+// ---------- picture / sound sync ----------
+// Some devices (measured on an iPhone: about half a second) record the canvas picture later than the sound, so captions
+// and lips trail the voice. Measured once per device: a white flash and a beep are sent at the same instant through
+// the export pipeline and looked up in the recorded file. The sound is then delayed by that much.
+const lagFix = () => { const l = +localStorage.cm_lag; return l > 0.12 && l < 1.5 ? l : 0; };   // small lags are left alone
+async function measureLag() {
+  const ac = audioDest.ac, osc = ac.createOscillator(), g = ac.createGain();
+  osc.frequency.value = 1000; g.gain.value = 0; osc.connect(g).connect(audioDest); osc.start();
+  const rec = new MediaRecorder(new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audioDest.stream.getAudioTracks()]), { mimeType: MIME }), chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const stopped = once(rec, 'stop'), t0 = performance.now();
+  cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); rec.start();
+  await new Promise(res => (function f(n) {
+    const t = performance.now() - t0, on = t >= 1000 && t < 1400;
+    g.gain.value = on ? 0.5 : 0;                                    // beep and flash switch on in the same instant
+    cx.fillStyle = on ? '#fff' : '#000'; cx.fillRect(0, 0, rc.width, rc.height);
+    cx.fillStyle = '#444'; cx.fillRect(n % 40 * 8, 0, 8, 8);        // something changes every frame, so every frame is recorded
+    t > 2200 ? res() : setTimeout(f, 30, n + 1);
+  })(0));
+  cx.restore(); rec.stop(); await stopped; osc.stop();
+  const blob = new Blob(chunks, { type: MIME });
+  const a = (await new OfflineAudioContext(1, 1, SR).decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+  const beep = a.findIndex(v => Math.abs(v) > 0.1) / SR;
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = URL.createObjectURL(blob);
+  await once(v, 'loadeddata');
+  const c = document.createElement('canvas'); c.width = c.height = 8;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  let flash = -1;
+  for (let t = 0.4; t < 2.2 && flash < 0; t += 1 / 30) {
+    v.currentTime = t; await once(v, 'seeked');
+    x.drawImage(v, 0, v.videoHeight / 2, v.videoWidth, 8, 0, 0, 8, 8);
+    if (x.getImageData(4, 4, 1, 1).data[0] > 128) flash = t;
+  }
+  URL.revokeObjectURL(v.src);
+  if (beep < 0 || flash < 0) throw new Error('markers not found');
+  return flash - beep;   // > 0: the picture is recorded late
+}
 const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
 
 // Where a finished clip goes. Desktop Chrome/Edge can ask for a file or a folder; elsewhere the browser downloads it,
@@ -763,6 +812,12 @@ async function exportClip(m, li, dir) {
       msg.textContent = 'Waiting: show this tab to start the export';
       await new Promise(res => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); res(); } }));
     }
+    if (localStorage.cm_lag === undefined) {   // first export on this device
+      msg.textContent = 'Checking picture and sound sync (once)…';
+      const lag = await Promise.race([measureLag(), new Promise(r => setTimeout(r, 9000, 0))]).catch(() => 0);   // never blocks an export
+      localStorage.cm_lag = lag.toFixed(3); audioDest.delay.delayTime.value = lagFix();
+      if (lagFix()) status(`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);
+    }
     msg.textContent = RENDERING; crumb('render');
     rv.currentTime = m.start; await once(rv, 'seeked');
     const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audio]);
@@ -779,10 +834,10 @@ async function exportClip(m, li, dir) {
     document.addEventListener('visibilitychange', seen);
     draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
     await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
-      const step = () => {
-        const t = rv.currentTime - m.start;
+      const step = (now, meta) => {
+        const t = (meta?.mediaTime ?? rv.currentTime) - m.start;   // the time of the frame actually shown, so captions match the picture
         draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start);
-        if (rv.currentTime >= m.end) res(); else rv.requestVideoFrameCallback(step);
+        if (t >= m.end - m.start) res(); else rv.requestVideoFrameCallback(step);
       };
       rv.requestVideoFrameCallback(step);
       // second way to notice the end, in case frame callbacks stop coming
@@ -790,6 +845,7 @@ async function exportClip(m, li, dir) {
       rv.addEventListener('timeupdate', tick);
     })]);
     rv.pause();
+    if (lagFix()) await new Promise(r => setTimeout(r, lagFix() * 1000));   // let the delayed end of the sound through
     if (rec.state !== 'inactive') rec.stop();
     await stopped;
     m.file = new File(chunks, name, { type: 'video/' + EXT });
@@ -888,7 +944,7 @@ $('#caps').addEventListener('input', () => capsOn.checked = $('#caps').value ===
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
-window.__cm = { pick, groups, podcastPick, shiftWords, get srcWords() { return srcWords; }, get moments() { return moments; } };  // test hook
+window.__cm = { pick, groups, podcastPick, shiftWords, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; } };  // test hook
 </script>
 </body>
 </html>
