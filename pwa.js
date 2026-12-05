@@ -24,6 +24,16 @@ addEventListener('beforeinstallprompt', e => {   // Chrome, Edge, Android
 });
 addEventListener('appinstalled', () => document.getElementById('installBtn')?.remove());
 
+// Google Play app (TWA, launched on ?source=twa): Google forbids pointing to another payment system for digital goods,
+// so prices and buy buttons are hidden; buyers from the website still unlock Pro by pasting their licence key.
+// sessionStorage, not localStorage: the TWA shares storage with Chrome, the website must keep its buy buttons.
+if (new URLSearchParams(location.search).get('source') === 'twa' || document.referrer.startsWith('android-app://')) sessionStorage.cm_store = 'play';
+if (sessionStorage.cm_store === 'play') {
+  const st = document.createElement('style');
+  st.textContent = '.buy,#pricing,a[href="#pricing"]{display:none!important}';
+  document.head.append(st);
+}
+
 // iPhone / iPad: Safari has no install prompt, so explain the two taps
 if (ios) addEventListener('DOMContentLoaded', () =>
   installButton(() => alert('To install ClipMill: tap the Share button, then "Add to Home Screen".')));
