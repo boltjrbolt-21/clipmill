@@ -310,16 +310,19 @@ $('#lang').onchange = () => { if ($('#mode').value === 'podcast' && !busy) detec
 let srcWords = null, srcKey = '', analysing = false, cancelled = false, gen = 0;   // gen: bumped per loaded file
 const BLOCK = 30, OVERLAP = 4;   // Whisper hears 30 s at a time; 4 s overlap so no word is cut at a block edge
 
+// The whole source is read in sentence mode only: it never drops speech (the per-word mode can skip whole stretches,
+// see wordsOf) and costs one pass. Word times inside a sentence are spread evenly: good enough to rank and cut clips;
+// each clip's captions get exact word times when it is previewed or exported.
 async function transcribeAll(onProgress) {
   const t = await asr(), blocks = [];
   for (let st = 0; st < dur; st += BLOCK - OVERLAP) {
     if (cancelled) throw new Error('cancelled');
     const end = Math.min(dur, st + BLOCK);
-    blocks.push({ start: st, end, words: await asrWords(t, pcm.subarray(Math.floor(st * SR), Math.floor(end * SR))) });
+    blocks.push({ start: st, end, words: await asrRaw(t, pcm.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg') });
     onProgress(end / dur);
     if (end >= dur) break;
   }
-  return mergeBlocks(blocks);
+  return spread(mergeBlocks(blocks));
 }
 
 async function podcastDetect() {
@@ -490,24 +493,85 @@ function asr() {
 async function transcribe(m) {
   const t = await asr();
   status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
-  return asrWords(t, pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)));
+  return wordsOf(t, pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)));
 }
 
 // a clip's caption words; one transcription at most, shared by the preview and the export
 function ensureWords(m) {
   if (m.words) return Promise.resolve(m.words);
-  // Podcast clips reuse the source transcript, re-timed to the clip; Audio peaks clips transcribe just the clip
-  if (m.podcast && srcWords) return Promise.resolve(m.words = shiftWords(srcWords, m.start, m.end));
   if (!m.wordsP) crumb('captions');
   const p = m.wordsP ??= transcribe(m).then(w => { if (m.wordsP === p) m.words = w; return w; }, e => { if (m.wordsP === p) m.wordsP = null; throw e; })
     .finally(() => uncrumb('captions'));
   return p;
 }
 
+// Exact word times for an audio stretch of any length.
+// Whisper's per-word mode decodes without its timestamp tokens, and on a dense 20-30 s stretch it can silently skip
+// whole sentences (measured: 7 words out of 80 on one 30 s news block). Its sentence mode never skips but only times
+// whole sentences. So both run; every sentence where the word pass came back short is redone on its own (short audio
+// does not skip), and if that still fails its words are spread evenly over the sentence.
+async function wordsOf(t, audio) {
+  let words = await blockwise(audio, 20, 3, a => asrRaw(t, a, 'word'));
+  const segs = await blockwise(audio, BLOCK, OVERLAP, a => asrRaw(t, a, 'seg'));
+  for (const g of runs(missing(segs, words))) {
+    const s0 = Math.max(0, g.s - 0.3), e0 = Math.min(audio.length / SR, g.e + 0.3);
+    const again = (await asrRaw(t, audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
+    words = patchWords(words, g, again);
+  }
+  return words;
+}
+
+// run f on blocks of at most `len` s overlapping by `ov` s, results merged at the middle of each overlap
+async function blockwise(audio, len, ov, f) {
+  const d = audio.length / SR, blocks = [];
+  for (let st = 0; st < d; st += len - ov) {
+    const end = Math.min(d, st + len);
+    blocks.push({ start: st, end, words: await f(audio.subarray(Math.floor(st * SR), Math.floor(end * SR))) });
+    if (end >= d) break;
+  }
+  return mergeBlocks(blocks);
+}
+
+// sentences (from the sentence pass) whose span holds far fewer timed words than their text: the word pass skipped them
+function missing(segs, words) {
+  return segs.filter(g => {
+    const want = g.w.split(/\s+/).filter(Boolean).length;
+    const got = words.filter(w => w.s >= g.s - 0.3 && w.s < g.e + 0.3).length;
+    return want >= 3 && got < want * 0.6;
+  });
+}
+
+// neighbouring missing sentences -> one stretch to redo (at most 25 s, so the redo itself stays short)
+function runs(segs) {
+  const out = [];
+  for (const g of segs) {
+    const p = out.at(-1);
+    if (p && g.s - p.e < 1 && g.e - p.s <= 25) { p.e = g.e; p.w += ' ' + g.w; } else out.push({ ...g });
+  }
+  return out;
+}
+
+// put the redone words of stretch g in place of what the word pass had there; if the redo came back short too,
+// the stretch's own text is spread evenly over it
+function patchWords(words, g, again) {
+  const want = g.w.split(/\s+/).filter(Boolean).length;
+  const fresh = again.filter(w => w.s >= g.s - 0.3 && w.s < g.e + 0.3);
+  const add = fresh.length >= want * 0.6 ? fresh : spread([g]);
+  return [...words.filter(w => w.s < g.s - 0.3 || w.s >= g.e + 0.3), ...add].sort((a, b) => a.s - b.s);
+}
+
+// sentences -> words, each sentence's words spread evenly over its duration
+function spread(segs) {
+  return segs.flatMap(c => {
+    const ws = c.w.split(/\s+/).filter(Boolean), d = (c.e - c.s) / (ws.length || 1);
+    return ws.map((w, i) => ({ w, s: c.s + i * d, e: c.s + (i + 1) * d }));
+  });
+}
+
 // the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap)
 let asrLock = Promise.resolve();
-function asrWords(t, audio) {
-  const run = asrLock.then(() => asrWordsNow(t, audio));
+function asrRaw(t, audio, mode) {
+  const run = asrLock.then(() => asrNow(t, audio, mode));
   asrLock = run.catch(() => {});
   return run;
 }
@@ -526,20 +590,18 @@ function joinWords(words) {
   return out;
 }
 
-// audio -> [{w, s, e}] with times relative to the start of `audio`
-async function asrWordsNow(t, audio) {
-  const opt = { chunk_length_s: 30, stride_length_s: 5, language: $('#lang').value, task: 'transcribe' };
-  try {
-    const r = await t(audio, { ...opt, return_timestamps: 'word' });
-    return joinWords(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w));
-  } catch (e) {
-    console.warn('word timestamps failed, falling back to segments', e);
-    const r = await t(audio, { ...opt, return_timestamps: true });
-    return r.chunks.flatMap(c => {   // spread each segment's words evenly over its duration
-      const ws = c.text.trim().split(/\s+/).filter(Boolean), s = c.timestamp[0], e = c.timestamp[1] ?? s + ws.length * 0.35, d = (e - s) / (ws.length || 1);
-      return ws.map((w, i) => ({ w, s: s + i * d, e: s + (i + 1) * d }));
-    });
+// audio (at most 30 s) -> 'word': [{w, s, e}] one per word; 'seg': [{w: sentence text, s, e}] one per sentence.
+// Times are relative to the start of `audio`.
+async function asrNow(t, audio, mode) {
+  const opt = { language: $('#lang').value, task: 'transcribe' }, d = audio.length / SR;
+  if (mode === 'word') {
+    try {
+      const r = await t(audio, { ...opt, return_timestamps: 'word' });
+      return joinWords(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w));
+    } catch (e) { console.warn('word timestamps failed, falling back to sentences', e); return spread(await asrNow(t, audio, 'seg')); }
   }
+  const r = await t(audio, { ...opt, return_timestamps: true });
+  return r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0] ?? 0, e: Math.min(d, c.timestamp[1] ?? d) })).filter(x => x.w);
 }
 
 // words -> on-screen groups of up to 3 words, cut at punctuation or pauses
@@ -573,12 +635,6 @@ function mergeBlocks(blocks) {
     }
   });
   return out;
-}
-
-// source words -> the clip's words, re-timed so 0 = clip start (captions without re-transcribing)
-function shiftWords(words, start, end) {
-  return words.filter(w => w.s < end && w.e > start)
-    .map(w => ({ w: w.w, s: Math.max(0, w.s - start), e: Math.min(end, w.e) - start }));
 }
 
 // words -> sentences, split on end punctuation or a pause over 0.8 s
@@ -744,15 +800,22 @@ async function measureLag() {
   const rec = new MediaRecorder(new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audioDest.stream.getAudioTracks()]), { mimeType: MIME }), chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   const stopped = once(rec, 'stop'), t0 = performance.now();
+  // a page sent to the background mid-check records its picture late for that reason alone: such a result is thrown away
+  let away = document.hidden, ticks = 0;
+  const gone = () => { if (document.hidden) away = true; };
+  document.addEventListener('visibilitychange', gone);
   cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); rec.start();
   await new Promise(res => (function f(n) {
     const t = performance.now() - t0, on = t >= 1000 && t < 1400;
     g.gain.value = on ? 0.5 : 0;                                    // beep and flash switch on in the same instant
     cx.fillStyle = on ? '#fff' : '#000'; cx.fillRect(0, 0, rc.width, rc.height);
     cx.fillStyle = '#444'; cx.fillRect(n % 40 * 8, 0, 8, 8);        // something changes every frame, so every frame is recorded
+    ticks = n;
     t > 2200 ? res() : setTimeout(f, 30, n + 1);
   })(0));
   cx.restore(); rec.stop(); await stopped; osc.stop();
+  document.removeEventListener('visibilitychange', gone);
+  if (away || ticks < 30) throw new Error('the page was not in front during the check');   // ~70 ticks when in front
   const blob = new Blob(chunks, { type: MIME });
   const a = (await new OfflineAudioContext(1, 1, SR).decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
   const beep = a.findIndex(v => Math.abs(v) > 0.1) / SR;
@@ -814,9 +877,10 @@ async function exportClip(m, li, dir) {
     }
     if (localStorage.cm_lag === undefined) {   // first export on this device
       msg.textContent = 'Checking picture and sound sync (once)…';
-      const lag = await Promise.race([measureLag(), new Promise(r => setTimeout(r, 9000, 0))]).catch(() => 0);   // never blocks an export
-      localStorage.cm_lag = lag.toFixed(3); audioDest.delay.delayTime.value = lagFix();
-      if (lagFix()) status(`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);
+      // never blocks an export; a failed or timed-out check is not stored, so the next export checks again
+      const lag = await Promise.race([measureLag(), new Promise(r => setTimeout(r, 9000, null))]).catch(() => null);
+      if (lag !== null) { localStorage.cm_lag = lag.toFixed(3); audioDest.delay.delayTime.value = lagFix(); }
+      if (lagFix()) status(`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);   // lagFix() is 0 when lag is null
     }
     msg.textContent = RENDERING; crumb('render');
     rv.currentTime = m.start; await once(rv, 'seeked');
@@ -944,7 +1008,7 @@ $('#caps').addEventListener('input', () => capsOn.checked = $('#caps').value ===
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
-window.__cm = { pick, groups, podcastPick, shiftWords, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; } };  // test hook
+window.__cm = { pick, groups, podcastPick, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; } };  // test hook
 </script>
 </body>
 </html>

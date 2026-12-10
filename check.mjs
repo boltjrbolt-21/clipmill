@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'shiftWords', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd'];
-const { pick, groups, mergeBlocks, shiftWords, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd } =
+const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread'];
+const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -28,11 +28,6 @@ const merged = mergeBlocks([
 ]);
 assert.deepEqual(merged.map(x => x.w), ['hello', 'edge', 'same', 'word', 'next'], 'overlap merged without duplicates');
 assert.deepEqual(merged.map(x => x.s), [1, 27, 27.95, 28.5, 31], 'absolute timestamps kept');
-
-// ---- Podcast: re-timing source words onto a clip (captions without re-transcribing) ----
-const shifted = shiftWords([w('before', 9), { w: 'straddle', s: 10, e: 10.6 }, w('inside', 15), { w: 'tail', s: 19.8, e: 20.5 }, w('after', 21)], 10.2, 20);
-assert.deepEqual(shifted.map(x => x.w), ['straddle', 'inside', 'tail']);
-assert.ok(Math.abs(shifted[0].s) < 1e-9 && Math.abs(shifted[1].s - 4.8) < 1e-9 && Math.abs(shifted[2].e - 9.8) < 1e-9, 'times relative to clip start, clamped to the clip');
 
 // helper: a sentence spoken from time t at 0.35 s per word
 const say = (text, t) => text.split(' ').map((x, i) => ({ w: x, s: t + i * 0.35, e: t + i * 0.35 + 0.3 }));
@@ -128,4 +123,23 @@ assert.ok(Math.abs(soundEnd(loudThenSilent, 68.5) - 34.1) < 1e-9, 'ends just aft
 assert.equal(soundEnd(new Array(100).fill(0.05), 50), 50, 'sound to the end: nothing trimmed');
 assert.equal(soundEnd(new Array(100).fill(0.001), 50), 50, 'a quiet recording is not mistaken for silence');
 assert.deepEqual(pick(new Array(137).fill(0), soundEnd(loudThenSilent, 68.5), 90, 8), [{ start: 0, end: 34.1, score: 99 }], 'whole-video clip stops where the sound stops');
+// ---- the word pass can skip whole sentences: the sentence pass catches it, the stretch is redone ----
+const sent = (t, s, e) => ({ w: t, s, e });
+const segs = [sent('Côté sport, la Ligue des champions.', 0, 3), sent('Paris a fait match nul à Birmingham.', 3, 6), sent('Les Parisiens ont été malmenés.', 6, 9), sent('Paris est déjà qualifié.', 18, 21)];
+const skipped = [w('Paris', 18.2), w('est', 18.6), w('déjà', 19), w('qualifié.', 19.5)];   // the word pass returned only the end
+const miss = missing(segs, skipped);
+assert.deepEqual(miss.map(g => g.s), [0, 3, 6], 'the three skipped sentences are found, the timed one is not');
+const st = runs(miss);
+assert.equal(st.length, 1, 'neighbouring skipped sentences are redone as one stretch');
+assert.ok(st[0].s === 0 && st[0].e === 9 && st[0].w.split(' ').length === 18);
+const redo = [...'Côté sport, la Ligue des champions. Paris a fait match nul à Birmingham. Les Parisiens ont été malmenés.'.split(' ').map((x, i) => w(x, i * 0.5))];
+const fixed2 = patchWords(skipped, st[0], redo);
+assert.equal(fixed2.length, 18 + 4, 'redone words go in, the words already there stay');
+assert.equal(fixed2[0].w, 'Côté'); assert.equal(fixed2.at(-1).w, 'qualifié.');
+for (let q = 1; q < fixed2.length; q++) assert.ok(fixed2[q].s >= fixed2[q - 1].s, 'time order kept');
+const still = patchWords(skipped, st[0], [w('Côté', 0.2)]);   // the redo skipped too: the text is spread over the stretch
+assert.equal(still.length, 18 + 4); assert.ok(still[0].s === 0 && Math.abs(still[17].e - 9) < 1e-9);
+assert.deepEqual(spread([sent('un deux trois', 0, 3)]).map(x => [x.w, x.s, x.e]), [['un', 0, 1], ['deux', 1, 2], ['trois', 2, 3]]);
+assert.deepEqual(missing([sent('Oui.', 0, 1)], []), [], 'one- or two-word sentences are never redone');
+assert.equal(runs([sent('a b c', 0, 20), sent('d e f', 20.5, 30)]).length, 2, 'a stretch to redo never goes past 25 s');
 console.log('ok');
