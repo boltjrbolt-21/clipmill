@@ -1,7 +1,7 @@
 // Self-check of ClipMill's pure logic: node clipmill/check.mjs
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // Windows checkouts get CRLF
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
 const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread'];
 const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread } =
