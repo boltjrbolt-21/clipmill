@@ -68,6 +68,7 @@ select,input[type=text],input[type=number]{font:inherit;background:#0f0f13;color
 .t{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
 .sm{padding:5px 10px;font-size:14px}
 .why{color:#c9c9d4;font-size:13px;margin-top:6px}
+.check{color:var(--acc);font-size:13px;margin-top:6px;cursor:pointer}
 #moments textarea{font:inherit;font-size:14px;width:100%;margin-top:8px;background:#0f0f13;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;resize:vertical}
 progress{width:100%;accent-color:var(--acc)}
 section h2{font-size:32px;letter-spacing:-.8px;margin:0 0 20px;text-align:center}
@@ -381,6 +382,7 @@ function renderList() {
     li.innerHTML = `<div class="row"><b>#${i + 1}</b><span class="score">🔥 ${m.score}</span><span class="t">${fmt(m.start)} → ${fmt(m.end)} (${Math.round(m.end - m.start)}s)</span></div>
       <div class="row"><button class="sm" data-a="play">▶ Preview</button><button class="sm" data-a="back" title="Move 3s earlier">◀ 3s</button><button class="sm" data-a="fwd" title="Move 3s later">3s ▶</button><button class="sm" data-a="edit" title="Fix words the captions got wrong">✎ Captions</button></div>
       ${m.why ? `<div class="why">Why: ${m.why}</div>` : ''}
+      <div class="check" data-a="edit" hidden title="Open the captions to fix them"></div>
       <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
       <textarea rows="4" hidden spellcheck="false" placeholder="The captions of this clip. Fix any word: its timing is kept."></textarea>
       <div class="row"><button class="primary sm" data-a="export">Export clip</button><button class="primary sm" data-a="share" hidden>Save / Share</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
@@ -402,16 +404,36 @@ function renderList() {
       }
       if (a === 'export') exportClip(m, li);
       if (a === 'edit') {   // show the clip's captions as editable text (written first if needed)
-        if (!ta.hidden) { ta.hidden = true; return; }
-        select(m); e.target.textContent = '… writing';
-        ensureWords(m).then(w => { m.base ??= w.map(x => ({ ...x })); ta.value = m.words.map(x => x.w).join(' '); ta.hidden = false; select(m); }, () => {})
-          .finally(() => e.target.textContent = '✎ Captions');
+        const btn = li.querySelector('button[data-a=edit]');   // the check line opens the editor too, but keeps its own text
+        if (!ta.hidden) { if (e.target === btn) ta.hidden = true; else ta.focus(); return; }
+        select(m); btn.textContent = '… writing';
+        ensureWords(m).then(w => { m.base ??= w.map(x => ({ ...x })); ta.value = m.words.map(x => x.w).join(' '); ta.hidden = false; select(m); ta.focus(); }, () => {})
+          .finally(() => btn.textContent = '✎ Captions');
       }
       if (a === 'share' && m.file) navigator.share({ files: [m.file] }).catch(() => {});   // phone share sheet: Save Video, TikTok…
     };
   });
   sel = null;
   if (moments[0]) { select(moments[0]); if (player.paused) player.currentTime = moments[0].start; } else drawPreview();
+}
+
+// The model gets numbers and names wrong most often (heard: 2027 → « 2007 », beIN Sports → « Beansport »):
+// list them under the clip so they are checked before posting
+function risky(words) {
+  const out = [];
+  words.forEach((x, i) => {
+    const w = x.w.replace(/^[«"'(]+|[.,!?;:»")]+$/g, '');
+    const prev = words[i - 1]?.w ?? '.';
+    const name = /^\p{Lu}/u.test(w) && !/[.!?…]$/.test(prev) && w.length > 1;   // capital letter not starting a sentence
+    if ((/\d/.test(w) || name) && !out.includes(w)) out.push(w);
+  });
+  return out.slice(0, 12);
+}
+function showCheck(m) {
+  const el = m.li?.querySelector('.check'); if (!el) return;
+  const list = m.words ? risky(m.words) : [];
+  el.hidden = !list.length;
+  el.textContent = `⚠ Check these words (numbers and names are the usual mistakes): ${list.join(' · ')}`;
 }
 
 // the clip changed after its export: the old file must not be offered any more
@@ -458,7 +480,7 @@ function keepHooks(olds, news) {
 
 let sel = null;   // the clip shown in the vertical export preview
 function select(m) {
-  sel = m;
+  sel = m; showCheck(m);
   document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === m.li));
   $('#pvcap').textContent = `Export preview · clip #${moments.indexOf(m) + 1}`;
   drawPreview();
@@ -867,7 +889,7 @@ async function exportClip(m, li, dir) {
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
-      caps = groups(await ensureWords(m));
+      caps = groups(await ensureWords(m)); showCheck(m);
     }
     // A hidden page gets no video frames to draw while the sound keeps playing: the picture would freeze, the captions
     // drift and the clip overrun. So the export only runs while the page is visible, and waits otherwise.

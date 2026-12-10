@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // Windows checkouts get CRLF
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread'];
-const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread } =
+const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky'];
+const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -142,4 +142,8 @@ assert.equal(still.length, 18 + 4); assert.ok(still[0].s === 0 && Math.abs(still
 assert.deepEqual(spread([sent('un deux trois', 0, 3)]).map(x => [x.w, x.s, x.e]), [['un', 0, 1], ['deux', 1, 2], ['trois', 2, 3]]);
 assert.deepEqual(missing([sent('Oui.', 0, 1)], []), [], 'one- or two-word sentences are never redone');
 assert.equal(runs([sent('a b c', 0, 20), sent('d e f', 20.5, 30)]).length, 2, 'a stretch to redo never goes past 25 s');
+// ---- numbers and names are listed for checking ----
+const said = 'Les droits télévisés de la Ligue 1, de 2007 à 2022, vont à la chaîne Beansport. Son offre pèse 300 millions. Selon Le Monde, depuis 2004.'.split(' ').map((x, i) => w(x, i * 0.4));
+assert.deepEqual(risky(said), ['Ligue', '1', '2007', '2022', 'Beansport', '300', 'Le', 'Monde', '2004'], 'numbers and mid-sentence capitals, once each, in order');
+assert.deepEqual(risky([w('Bonjour', 0), w('à', 1), w('tous.', 2), w('Merci', 3)]), [], 'sentence starts and plain words are not flagged');
 console.log('ok');
