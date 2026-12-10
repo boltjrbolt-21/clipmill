@@ -8,6 +8,9 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#0d0d10">
 <script src="pwa.js" defer></script>
+<!-- visit counter (GoatCounter: no cookies, no personal data). Path only: the Polar return URL carries a session token that must never leave the page -->
+<script>window.goatcounter = { path: location.pathname + (/[?&]bought/.test(location.search) ? '?bought' : '') };</script>
+<script data-goatcounter="https://clipmill.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 <meta name="description" content="Drop a stream, podcast or gameplay video. ClipMill finds the best moments and exports ready-to-post 9:16 clips with captions. No upload, no credits, unlimited.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23ffe14d'/><path d='M38 28l34 22-34 22z' fill='%23111'/></svg>">
 <style>
@@ -148,8 +151,8 @@ dialog::backdrop{background:#000a}
   <h2>Pricing</h2>
   <div class="cols">
     <div class="panel plan"><h3>Free</h3><div class="price">$0</div><ul><li>3 clips a day</li><li>All features</li><li>Small "ClipMill" watermark</li></ul></div>
-    <div class="panel plan best"><h3>Pro <span class="badge">POPULAR</span></h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" href="#">Get Pro</a></div>
-    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>Pays for itself after ~40K views on a $1 CPM campaign</li></ul><a class="btn buy" data-plan="lifetime" href="#">Buy lifetime</a></div>
+    <div class="panel plan best"><h3>Pro <span class="badge">POPULAR</span></h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">Get Pro</a></div>
+    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>Pays for itself after ~40K views on a $1 CPM campaign</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
   </div>
 </section>
 
@@ -166,7 +169,7 @@ dialog::backdrop{background:#000a}
 <dialog id="proDlg">
   <h3 style="margin-top:0">ClipMill Pro</h3>
   <p id="proMsg" style="color:var(--mut)">Unlimited clips, no watermark.</p>
-  <p><a class="btn primary buy" data-plan="monthly" href="#">$9 / month</a> <a class="btn buy" data-plan="lifetime" href="#">$39 lifetime</a></p>
+  <p><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">$9 / month</a> <a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">$39 lifetime</a></p>
   <p style="margin-bottom:6px">Already bought? Paste your license key:</p>
   <div class="row"><input id="key" type="text" placeholder="CLIPMILL-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
   <p id="keyMsg" class="t"></p>
@@ -935,6 +938,7 @@ async function exportClip(m, li, dir) {
     if (rec.state !== 'inactive') rec.stop();
     await stopped;
     m.file = new File(chunks, name, { type: 'video/' + EXT });
+    track('export');
     URL.revokeObjectURL(dl.href);
     dl.href = URL.createObjectURL(m.file); dl.download = name; dl.hidden = false;
     if (handle) {
@@ -989,6 +993,7 @@ $('#activate').onclick = async () => {
 if (isPro() && Date.now() - (+localStorage.cm_checked || 0) > 7 * 864e5)
   validate(localStorage.cm_key).then(ok => { if (ok) localStorage.cm_checked = Date.now(); else { delete localStorage.cm_key; syncPro(); } }).catch(() => {});
 
+function track(ev) { window.goatcounter?.count?.({ path: ev, event: true }); }   // no-op until the counter script has loaded
 function openPro(text) { if (text) $('#proMsg').textContent = text; $('#proDlg').showModal(); }
 function syncPro() {
   $('#proBtn').textContent = isPro() ? 'Pro ✓' : 'Go Pro';
