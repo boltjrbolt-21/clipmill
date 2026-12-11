@@ -125,6 +125,15 @@ dialog::backdrop{background:#000a}
         <label>Speech language<select id="lang"></select></label>
         <label>Caption color<select id="hl"><option value="#FFE14D">Yellow</option><option value="#4DFF88">Green</option><option value="#FF4D6D">Red</option><option value="#4DC3FF">Blue</option></select></label>
         <label>Caption position<select id="cpos"><option value="0.7">Low</option><option value="0.5">Middle</option><option value="0.3">High</option></select></label>
+        <label>Background music <input id="music" type="file" accept="audio/*"></label>
+        <label>Music volume <input id="musicVol" type="range" min="0" max="100" value="35"></label>
+        <input id="musicAt" type="hidden" value="0">
+        <div id="musicBox" hidden style="grid-column:1/-1">
+          <canvas id="musicWave" height="56" style="width:100%;height:56px;display:block;cursor:pointer;border-radius:6px;background:#111;touch-action:none" title="Click or drag to choose the part of the song used in the clip"></canvas>
+          <div class="row" style="margin-top:6px"><button class="sm" id="musicPlay">▶ Listen</button><span class="t" id="musicSpan"></span><span class="t">Click or drag on the song to pick the part you want.</span></div>
+        </div>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="duck" checked>Lower the music when someone speaks</label>
+        <p class="t" id="musicTip" style="grid-column:1/-1;margin:0">Use music you have the rights to. For a <b>trending sound</b>, add it in TikTok, Shorts or Reels when you post: it links your clip to the trend, and a song burned into the video often gets muted.</p>
         <label id="destBox" hidden>Save clips to<select id="dest"><option value="ask">Ask me where</option><option value="dl">Downloads folder</option></select></label>
       </div>
     </div>
@@ -486,7 +495,7 @@ function select(m) {
   sel = m; showCheck(m);
   document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === m.li));
   $('#pvcap').textContent = `Export preview · clip #${moments.indexOf(m) + 1}`;
-  drawPreview();
+  drawPreview(); drawMusic();   // the song window follows the length of the selected clip
 }
 
 function preview(m) {
@@ -801,15 +810,85 @@ function drawPreview() {
 (function loop() { drawPreview(); player.requestVideoFrameCallback(loop); })();   // fires on every new frame: playback and seeks
 
 let audioDest;
+// background music: the user's own file, mixed into the export only (never uploaded), looped, ducked under speech
+const musicEl = new Audio(); musicEl.loop = true; musicEl.preload = 'auto';
+const musicPrev = new Audio();   // the « Listen » button: plain playback to the speakers (musicEl itself only feeds the export)
+let musicPeaks = null, musicDur = 0, prevStop = 0;
+$('#music').onchange = async e => {
+  URL.revokeObjectURL(musicEl.src); musicPrev.pause();
+  const f = e.target.files[0]; musicEl.src = musicPrev.src = f ? URL.createObjectURL(f) : '';
+  $('#musicAt').value = 0; musicPeaks = null; $('#musicBox').hidden = !f; moments.forEach(stale);
+  if (!f) return;
+  try {   // loudness every 50 ms, for the waveform
+    const a = (await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await f.arrayBuffer())).getChannelData(0);
+    musicDur = a.length / 8000; musicPeaks = [];
+    for (let i = 0; i < a.length; i += 400) { let s = 0; const e2 = Math.min(i + 400, a.length); for (let j = i; j < e2; j++) s += a[j] * a[j]; musicPeaks.push(Math.sqrt(s / (e2 - i))); }
+  } catch { musicDur = 0; $('#musicSpan').textContent = 'Could not read this audio file.'; }
+  drawMusic();
+};
+['musicVol', 'duck'].forEach(id => $('#' + id).onchange = () => moments.forEach(stale));
+const hasMusic = () => !!$('#music').files[0] && +$('#musicVol').value > 0;
+const clipLen = () => sel ? sel.end - sel.start : +$('#len').value;
+// start of the part of the song used: the yellow window on the waveform (the song loops if it is shorter than the clip)
+function musicWindow(at, len, dur) { return dur > len ? Math.max(0, Math.min(at, dur - len)) : 0; }
+function drawMusic(play = -1) {
+  const cv = $('#musicWave'); if (!musicPeaks || cv.offsetParent === null) return;
+  const w = cv.width = cv.clientWidth * devicePixelRatio, h = cv.height = 56 * devicePixelRatio, c = cv.getContext('2d');
+  const at = +$('#musicAt').value, len = clipLen(), top = Math.max(...musicPeaks) || 1;
+  const x0 = at / musicDur * w, x1 = x0 + Math.min(len, musicDur) / musicDur * w;
+  c.fillStyle = '#ffe14d22'; c.fillRect(x0, 0, x1 - x0, h);
+  for (let x = 0; x < w; x++) {
+    const v = musicPeaks[Math.floor(x / w * musicPeaks.length)] / top, bh = Math.max(1, v * h * 0.9);
+    c.fillStyle = x >= x0 && x < x1 ? '#ffe14d' : '#5a5a66'; c.fillRect(x, (h - bh) / 2, 1, bh);   // the part used is yellow
+  }
+  if (play >= 0) { c.fillStyle = '#ffe14d'; c.fillRect(play / musicDur * w, 0, 2 * devicePixelRatio, h); }
+  $('#musicSpan').textContent = `Uses ${fmt(at)} → ${fmt(at + len)} of ${fmt(musicDur)}`;
+}
+function pickMusic(e) {
+  const cv = $('#musicWave'), r = cv.getBoundingClientRect(), len = clipLen();
+  const t = (e.clientX - r.left) / r.width * musicDur - len / 2;   // the click centres the window
+  $('#musicAt').value = musicWindow(t, len, musicDur).toFixed(1); moments.forEach(stale); drawMusic();
+}
+$('#musicWave').onpointerdown = e => { if (!musicDur) return; $('#musicWave').setPointerCapture(e.pointerId); pickMusic(e); };
+$('#musicWave').onpointermove = e => { if (e.buttons && musicDur) pickMusic(e); };
+$('#musicPlay').onclick = () => {
+  if (!musicPrev.paused) { musicPrev.pause(); $('#musicPlay').textContent = '▶ Listen'; drawMusic(); return; }
+  const at = +$('#musicAt').value; prevStop = at + clipLen();
+  musicPrev.currentTime = at; musicPrev.volume = 0.8; musicPrev.play().catch(() => {}); $('#musicPlay').textContent = '■ Stop';
+  (function f() {
+    if (musicPrev.paused) return;
+    if (musicPrev.currentTime >= prevStop || musicPrev.ended) { musicPrev.pause(); $('#musicPlay').textContent = '▶ Listen'; drawMusic(); return; }
+    drawMusic(musicPrev.currentTime); requestAnimationFrame(f);
+  })();
+};
+addEventListener('resize', () => drawMusic());
 function audioTrack() {
   if (!audioDest) {
     const ac = new AudioContext(); audioDest = ac.createMediaStreamDestination();
     const delay = ac.createDelay(2); delay.delayTime.value = lagFix();
-    ac.createMediaElementSource(rv).connect(delay).connect(audioDest);   // routed only to the recording, not the speakers
-    audioDest.ac = ac; audioDest.delay = delay;
+    const voice = ac.createMediaElementSource(rv);
+    voice.connect(delay).connect(audioDest);   // routed only to the recording, not the speakers
+    const voiceLevel = ac.createAnalyser(); voiceLevel.fftSize = 1024; voice.connect(voiceLevel);   // listens for speech, to duck the music
+    const musicGain = ac.createGain(); musicGain.gain.value = 0;
+    ac.createMediaElementSource(musicEl).connect(musicGain).connect(delay);
+    Object.assign(audioDest, { ac, delay, voiceLevel, musicGain, buf: new Float32Array(1024) });
   }
   audioDest.ac.resume();
   return audioDest.stream.getAudioTracks();
+}
+// music level for one frame: the chosen volume, lowered while the clip's own sound is loud (speech), faded out at the end
+function musicLevel(vol, rms, duck, t, dur) {
+  const base = vol * 0.7;                             // default 35 % ≈ 16 dB under a normal voice while it speaks
+  const ducked = duck && rms > 0.02 ? base * 0.5 : base;
+  return ducked * Math.max(0, Math.min(1, (dur - t) / 1.2));   // 1.2 s fade-out before the clip ends
+}
+function setMusic(t, dur) {
+  if (!audioDest || !hasMusic()) return;
+  const { voiceLevel, buf, musicGain, ac } = audioDest;
+  voiceLevel.getFloatTimeDomainData(buf);
+  let s = 0; for (const v of buf) s += v * v;
+  const rms = Math.sqrt(s / buf.length), lvl = musicLevel($('#musicVol').value / 100, rms, $('#duck').checked, t, dur);
+  musicGain.gain.setTargetAtTime(lvl, ac.currentTime, lvl < musicGain.gain.value ? 0.06 : 0.35);   // duck fast, come back slowly
 }
 
 const once = (el, ev) => new Promise(r => el.addEventListener(ev, r, { once: true }));
@@ -879,6 +958,8 @@ async function exportClip(m, li, dir) {
   // phones only allow sound and unmuted playback that start from the tap itself: start both now, before any waiting
   const audio = audioTrack(); player.pause();
   const primed = rv.play().catch(() => {});
+  const music = hasMusic(), musicAt = Math.max(0, +$('#musicAt').value || 0);
+  const mPrimed = music ? musicEl.play().catch(() => {}) : null;   // same rule as the video: unlocked by the tap itself
   let hold, go, seen, tick, handle = null;
   const RENDERING = 'Rendering (real time, keep this tab open)…';
   try {
@@ -889,6 +970,7 @@ async function exportClip(m, li, dir) {
       catch (e) { if (e.name === 'AbortError') { msg.textContent = ''; await primed; rv.pause(); return; } }   // dialog cancelled = export cancelled; any other error: plain download
     }
     await primed; rv.pause();
+    if (music) { await mPrimed; musicEl.pause(); }
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
@@ -914,18 +996,21 @@ async function exportClip(m, li, dir) {
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = once(rec, 'stop');
     // if the video stalls to buffer, stop recording until it plays again: no frozen picture or silent gap in the clip
-    hold = () => rec.state === 'recording' && rec.pause(); go = () => rec.state === 'paused' && rec.resume();
+    hold = () => { if (rec.state === 'recording') rec.pause(); if (music) musicEl.pause(); };
+    go = () => { if (rec.state === 'paused') rec.resume(); if (music) musicEl.play().catch(() => {}); };
     rv.addEventListener('waiting', hold); rv.addEventListener('playing', go);
     seen = () => {
       if (document.hidden) { rv.pause(); hold(); msg.textContent = 'Paused: come back to this tab to finish the export'; }
       else { msg.textContent = RENDERING; rv.play().catch(() => {}); }   // 'playing' restarts the recorder
     };
     document.addEventListener('visibilitychange', seen);
+    if (music) { musicEl.currentTime = musicAt % (musicEl.duration || Infinity); setMusic(0, m.end - m.start); }
     draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
+    if (music) musicEl.play().catch(() => {});
     await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
       const step = (now, meta) => {
         const t = (meta?.mediaTime ?? rv.currentTime) - m.start;   // the time of the frame actually shown, so captions match the picture
-        draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start);
+        draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start); setMusic(t, m.end - m.start);
         if (t >= m.end - m.start) res(); else rv.requestVideoFrameCallback(step);
       };
       rv.requestVideoFrameCallback(step);
@@ -954,6 +1039,7 @@ async function exportClip(m, li, dir) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
   } finally {
     if (handle) (dir ? dir.removeEntry(name) : handle.remove?.())?.catch(() => {});   // export failed: don't leave the empty file behind
+    musicEl.pause(); if (audioDest) audioDest.musicGain.gain.value = 0;   // no music left playing into the next export
     uncrumb('render'); rv.removeEventListener('waiting', hold); rv.removeEventListener('playing', go);
     document.removeEventListener('visibilitychange', seen); rv.removeEventListener('timeupdate', tick);
     busy = false; bar.hidden = true; li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = false);
@@ -1035,7 +1121,7 @@ $('#caps').addEventListener('input', () => capsOn.checked = $('#caps').value ===
 const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
-window.__cm = { pick, groups, podcastPick, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; } };  // test hook
+window.__cm = { pick, groups, podcastPick, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; }, musicEl, get audioDest() { return audioDest; }, hasMusic };  // test hook
 </script>
 </body>
 </html>

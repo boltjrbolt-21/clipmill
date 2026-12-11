@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // Windows checkouts get CRLF
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky'];
-const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky } =
+const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky', 'musicLevel', 'musicWindow'];
+const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky, musicLevel, musicWindow } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -146,4 +146,19 @@ assert.equal(runs([sent('a b c', 0, 20), sent('d e f', 20.5, 30)]).length, 2, 'a
 const said = 'Les droits télévisés de la Ligue 1, de 2007 à 2022, vont à la chaîne Beansport. Son offre pèse 300 millions. Selon Le Monde, depuis 2004.'.split(' ').map((x, i) => w(x, i * 0.4));
 assert.deepEqual(risky(said), ['Ligue', '1', '2007', '2022', 'Beansport', '300', 'Le', 'Monde', '2004'], 'numbers and mid-sentence capitals, once each, in order');
 assert.deepEqual(risky([w('Bonjour', 0), w('à', 1), w('tous.', 2), w('Merci', 3)]), [], 'sentence starts and plain words are not flagged');
+
+// ---- background music: lowered under speech, faded out at the end ----
+const mQuiet = musicLevel(0.5, 0.001, true, 5, 20), mTalk = musicLevel(0.5, 0.1, true, 5, 20);
+assert.ok(mQuiet > 0 && Math.abs(mTalk - mQuiet * 0.5) < 1e-9, 'music drops by half while someone speaks');
+assert.equal(musicLevel(0.5, 0.1, false, 5, 20), mQuiet, 'no ducking when the option is off');
+assert.ok(musicLevel(1, 0, true, 5, 20) <= 0.7, 'full volume stays below full scale');
+assert.equal(musicLevel(0.5, 0, true, 20, 20), 0, 'silent at the very end');
+assert.ok(Math.abs(musicLevel(0.5, 0, true, 19.4, 20) - mQuiet * 0.5) < 1e-9, 'half-way through the 1.2 s fade-out');
+assert.equal(musicLevel(0, 0, true, 5, 20), 0, 'volume 0 means no music');
+
+// ---- the part of the song used in the clip ----
+assert.equal(musicWindow(30, 20, 180), 30, 'the chosen start is kept');
+assert.equal(musicWindow(175, 20, 180), 160, 'the window never runs past the end of the song');
+assert.equal(musicWindow(-4, 20, 180), 0, 'nor before its start');
+assert.equal(musicWindow(12, 35, 25), 0, 'a song shorter than the clip starts at 0 and loops');
 console.log('ok');
