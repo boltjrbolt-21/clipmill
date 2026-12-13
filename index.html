@@ -263,6 +263,12 @@ drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
 drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); };
 
+// The browser reads the file but cannot draw its picture, only the sound: ProRes, or HEVC on a PC without a decoder for
+// it. Seen: a ProRes .mov in Chrome gave 2 moments and a "Done ✓" export of 35 s of sound over one frozen frame, and the
+// free export was counted. Unknown until the metadata is in (iOS may load it only on a tap): "not loaded" is not "no picture".
+const noPicture = v => v.readyState >= 1 && !v.videoWidth;
+const NO_PICTURE = "This browser can't show the picture of this video: its format (ProRes, or HEVC on some PCs) isn't supported here, so clips would have no picture. Convert it to MP4 (H.264), or try another browser.";
+
 async function load(f) {
   if (!f || busy) return;
   if (!f.type.startsWith('video/')) return alert('Please choose a video file.');
@@ -276,6 +282,7 @@ async function load(f) {
   moments = []; renderList(); status('Reading the audio… (stays on your device)');
   $('#notice').hidden = true; $('#modelStatus').hidden = true; crumb('load');
   const source = gen;
+  player.addEventListener('loadedmetadata', () => { if (source === gen && noPicture(player)) { $('#notice').textContent = NO_PICTURE; $('#notice').hidden = false; } }, { once: true });
   try {
     const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
     if (source !== gen) return;
@@ -285,6 +292,13 @@ async function load(f) {
     pcm = null; return status('Could not read the sound of this file. Try an MP4, MOV or WebM with audio.');
   } finally { if (source === gen) uncrumb('load'); }
   analyse(); detect();
+}
+
+// Phone share sheet (Save Video to Photos, TikTok…). iOS opens it only from the tap itself, so nothing is awaited first.
+// iOS can refuse it (NotAllowedError, seen on repeated shares): a silent refusal left the user with nothing.
+const SHARE_FAILED = 'The share sheet did not open. Tap ⬇ Download instead (on iPhone the clip goes to the Files app).';
+function shareClip(m, li) {
+  return navigator.share({ files: [m.file] }).catch(e => { if (e.name !== 'AbortError') li.querySelector('.msg').textContent = SHARE_FAILED; });
 }
 
 // ---------- moment detection ----------
@@ -462,7 +476,7 @@ function renderList() {
         }, () => {})   // a failure is shown on the clip (captionsFailed)
           .finally(() => { if (btn.textContent === '… writing') btn.textContent = '✎ Captions'; });
       }
-      if (a === 'share' && m.file) navigator.share({ files: [m.file] }).catch(() => {});   // phone share sheet: Save Video, TikTok…
+      if (a === 'share' && m.file) shareClip(m, li);
     };
   });
   sel = null;
@@ -1292,6 +1306,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     li.querySelector('.msg').textContent = 'This browser cannot export video. Try an updated Safari or Chrome.';
     return;
   }
+  if (noPicture(rv)) { li.querySelector('.msg').textContent = NO_PICTURE; return; }   // before any dialog, nothing counted
   if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a'), sh = li.querySelector('[data-a=share]');
   const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${EXT}`;
@@ -1420,7 +1435,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
 }
 $('#all').onclick = async () => {
   let dir;   // one folder for the whole batch instead of a dialog per clip
-  if (askWhere()) { try { dir = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }
+  if (askWhere() && !noPicture(rv)) { try { dir = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }   // no folder asked for a clip that will be refused
   for (const m of moments) {
     if (!await exportClip(m, m.li, dir) || (!isPro() && usedToday() >= CFG.freePerDay)) break;
   }
