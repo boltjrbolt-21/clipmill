@@ -92,6 +92,10 @@ assert.deepEqual(keepHooks([{ start: 0, end: 30, hook: 'X' }], [{ start: 5, end:
 // ---- the language menu really offers Whisper's 99 languages ----
 assert.equal(new Set(src.match(/const LANGS = '([^']+)'/)[1].split(' ')).size, 99);
 assert.ok(/\[hidden\]\{display:none!important\}/.test(src), 'hidden attribute wins over .btn/.row display');
+// ---- every outside host the page contacts is named in the privacy policy (face framing added storage.googleapis.com) ----
+const privacy = readFileSync(new URL('./privacy.html', import.meta.url), 'utf8');
+for (const host of new Set([...src.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map(x => x[1])))
+  assert.ok(privacy.includes(host.split('.').slice(-2).join('.')), `${host} is not named in privacy.html`);
 // ---- after a memory kill (phone), each step falls back one notch and says why ----
 assert.equal(recovery('captions', { lite: false }).flag, 'cm_lite', 'captions crash -> light model');
 assert.equal(recovery('captions', { lite: true }).flag, 'cm_nocaps', 'crash again with the light model -> captions off');
