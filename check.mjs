@@ -190,22 +190,22 @@ console.log('Caption edit persistence checks passed.');
 const speech = Array.from({ length: 300 }, (_, i) => ({ w: `mot${i}`, s: i * 0.5, e: i * 0.5 + 0.4 }));
 const spoken = (s, e) => speech.filter(x => (x.s + x.e) / 2 >= s && (x.s + x.e) / 2 < e);
 let asked = [], jitter = -0.06, lang = 'fr';
-const heardTools = new Function('transcribe', '$', fn('joinHeard') + fn('within') + 'const CTX = 3;\nasync ' + fn('hear') +
+const heardTools = new Function('transcribe', '$', fn('joinHeard') + fn('within') + src.match(/const CTX = \d+;/)[0] + '\nasync ' + fn('hear') +
   'return { hear, joinHeard, within };')(async ({ start, end }) => {   // a fake Whisper whose timings vary between runs
   asked.push([start, end]);
   return spoken(start, end).map(x => ({ w: x.w, s: x.s - start + jitter, e: x.e - start + jitter }));
 }, () => ({ value: lang }));
-const yes = () => true, texts = (h, s, e) => heardTools.within(h.words, s, e).map(x => x.w);
+const CTX = +src.match(/const CTX = (\d+);/)[1], yes = () => true, texts = (h, s, e) => heardTools.within(h.words, s, e).map(x => x.w);
 const shiftTo = async (h, s, e) => { asked = []; return heardTools.hear(h, s, e, yes); };
 let heard = await shiftTo(null, 34, 69);
 assert.deepEqual(asked, [[34, 69]]);
 jitter = 0.06;   // the new edge times words the other way: the word on the seam has one timing each side of the middle
 heard = await shiftTo(heard, 31, 66);
-assert.deepEqual(asked, [[31, 37]], 'shifting back 3 s transcribes those 3 s and 3 s it knows, not the whole clip');
+assert.deepEqual(asked, [[31, 34 + CTX]], 'shifting back 3 s transcribes those 3 s and the CTX s it knows next to them, not the whole clip');
 assert.deepEqual(texts(heard, 31, 66), spoken(31, 66).map(x => x.w), 'every word once, in order, across the seam');
 // still the other way from the first run, which heard 66-69 s
 heard = await shiftTo(heard, 37, 72);
-assert.deepEqual(asked, [[66, 72]], 'shifting forward past what was heard transcribes only the new end');
+assert.deepEqual(asked, [[69 - CTX, 72]], 'shifting forward past what was heard transcribes only the new end');
 assert.deepEqual(texts(heard, 37, 72), spoken(37, 72).map(x => x.w));
 heard = await shiftTo(heard, 34, 69);
 assert.deepEqual(asked, [], 'a window already heard is not transcribed again');

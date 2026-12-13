@@ -646,7 +646,7 @@ function ensureWords(m) {
 
 // Words heard over [start, end), in source time. What the clip already heard is kept, so a ◀ 3 s / 3 s ▶ shift only
 // transcribes the new edge (plus CTX s it knows, to cut the seam cleanly) instead of the whole clip again.
-const CTX = 3;   // like the overlap between word blocks
+const CTX = 10;   // measured on a French news clip: with 3 s the new words came out worse (30 % errors vs 22 %), 10 s matches a whole-clip pass
 async function hear(heard, start, end, wanted) {
   const lang = $('#lang').value;
   const part = async (s, e) => ({ lang, s, e, words: (await transcribe({ start: s, end: e }, wanted)).map(w => ({ ...w, s: w.s + s, e: w.e + s })) });
