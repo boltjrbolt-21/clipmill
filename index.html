@@ -459,8 +459,8 @@ function renderList() {
           if (!w || source !== gen || m.start !== windowStart || !m.li?.isConnected || busy) return;
           m.base ??= w.map(x => ({ ...x })); ta.value = w.map(x => x.w).join(' ');
           ta.hidden = false; select(m); ta.focus();
-        }, () => {})
-          .finally(() => btn.textContent = '✎ Captions');
+        }, () => {})   // a failure is shown on the clip (captionsFailed)
+          .finally(() => { if (btn.textContent === '… writing') btn.textContent = '✎ Captions'; });
       }
       if (a === 'share' && m.file) navigator.share({ files: [m.file] }).catch(() => {});   // phone share sheet: Save Video, TikTok…
     };
@@ -572,7 +572,8 @@ function preview(m) {
   select(m);
   if ($('#caps').value === '1' && !m.words) {   // captions appear in the preview as soon as they are written
     $('#pvcap').textContent += ' · writing captions…';
-    ensureWords(m).then(() => sel === m && select(m), () => {});
+    const done = () => sel === m && select(m);
+    ensureWords(m).then(done, done);
   }
   player.currentTime = m.start; player.play().catch(() => {});   // rejected when another click pauses it right away
   player.ontimeupdate = () => { if (player.currentTime >= m.end) { player.pause(); player.ontimeupdate = null; } };
@@ -638,10 +639,29 @@ function ensureWords(m) {
     if (!wanted()) return null;
     m.heard = heard;
     m.words = captionsForWindow(within(heard.words, start, end), m.captionEdits || [], start, end);
+    captionsBack(m);
     return m.words;
-  }, e => { if (m.wordsP === p) m.wordsP = null; throw e; })
+  }, e => { if (m.wordsP === p) { m.wordsP = null; captionsFailed(m, e); } throw e; })   // a superseded job failed nothing
     .finally(() => uncrumb('captions'));
   return p;
+}
+
+// Captions could not be written for clip m: say so on the clip until they are, make ✎ the retry, and keep the export
+// without captions one click away. Seen: with Hugging Face unreachable, ✎ Captions just went back to normal, silently.
+const NO_CAPS = 'Captions are unavailable';
+function captionsFailed(m, e) {
+  if (!m.li?.isConnected) return;
+  console.warn('captions failed', e);
+  m.li.querySelector('.msg').textContent = `${NO_CAPS}: ${asrP ? 'the transcription failed' : 'the caption model did not download (check the connection)'}. Retry, or export without captions.`;
+  m.li.querySelector('button[data-a=edit]').textContent = '↻ Retry captions';
+  m.li.querySelector('.exportNoCaps').hidden = false;
+}
+function captionsBack(m) {   // written after all: the failure note goes
+  const msg = m.li?.querySelector('.msg');
+  if (!msg?.textContent.startsWith(NO_CAPS)) return;
+  msg.textContent = ''; m.li.querySelector('.exportNoCaps').hidden = true;
+  const btn = m.li.querySelector('button[data-a=edit]');
+  if (btn.textContent === '↻ Retry captions') btn.textContent = '✎ Captions';
 }
 
 // Words heard over [start, end), in source time. What the clip already heard is kept, so a ◀ 3 s / 3 s ▶ shift only
@@ -1319,7 +1339,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
         else withoutCaptions = true;
         fallback.hidden = true;
       } catch {
-        msg.textContent = 'Captions are unavailable. Retry, or export without captions.';
+        if (!msg.textContent.startsWith(NO_CAPS)) msg.textContent = `${NO_CAPS}. Retry, or export without captions.`;   // keep captionsFailed's reason
         return false;
       } finally { fallback.onclick = retry; }
     }

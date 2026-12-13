@@ -237,7 +237,7 @@ assert.deepEqual(await latest, ['c']);
 assert.deepEqual(queue.ran, ['a', 'c'], 'the outdated call never ran');
 // a shift (wordsP reset) makes the clip's running job unwanted, so its queued calls are dropped and its words ignored
 let wantedNow, finish;
-const ensureWords = new Function('hear', 'captionsForWindow', 'within', 'let gen = 0; const crumb = () => {}, uncrumb = () => {};' +
+const ensureWords = new Function('hear', 'captionsForWindow', 'within', 'let gen = 0; const crumb = () => {}, uncrumb = () => {}, captionsFailed = () => {}, captionsBack = () => {};' +
   fn('ensureWords') + 'return ensureWords;')((h, s, e, wanted) => { wantedNow = wanted; return new Promise(r => finish = r); }, (w) => w, (w) => w);
 const clip = { start: 10, end: 45 }, job = ensureWords(clip);
 assert.equal(ensureWords(clip), job, 'one job per window');
@@ -247,6 +247,50 @@ assert.ok(!wantedNow(), 'the old window is no longer wanted');
 finish({ words: ['late'] });
 assert.equal(await job, null); assert.equal(clip.words, null, 'late words of the old window are not shown');
 console.log('Shift transcription checks passed.');
+}
+
+// ---- Captions that cannot be written say so on the clip, with a retry and the export without captions ----
+// seen on a profile whose caption model could not be downloaded (Hugging Face unreachable): ✎ Captions showed
+// « … writing » for a second, then went back to normal with no message, and the preview kept « writing captions… »
+{
+  const told = [];
+  const ensureWords = new Function('hear', 'let gen = 0; const crumb = () => {}, uncrumb = () => {}, within = w => w, captionsForWindow = w => w;' +
+    'const captionsFailed = (m, e) => told.push(["failed", e.message]), captionsBack = m => told.push(["back"]);' +
+    'const told = arguments[1];' + fn('ensureWords') + 'return ensureWords;');
+  let fail = true;
+  const words = ensureWords(async () => { if (fail) throw new Error('Failed to fetch'); return { words: ['ok'] }; }, told);
+  const clip = { start: 0, end: 20 };
+  await assert.rejects(words(clip), /Failed to fetch/);
+  assert.deepEqual(told, [['failed', 'Failed to fetch']], 'a failed download is told to the clip');
+  assert.equal(clip.wordsP, null, 'and the next click tries again');
+  await assert.rejects(words(clip), /Failed to fetch/);
+  assert.equal(told.length, 2, 'every failed try is told, not only the first');
+  fail = false; assert.deepEqual(await words(clip), ['ok']);
+  assert.deepEqual(told.at(-1), ['back'], 'captions written after all clear the note');
+  // a job that a ◀/▶ click made outdated failed nothing: it is not told
+  let reject; const moving = { start: 0, end: 20 };
+  const old = ensureWords(() => new Promise((_, r) => reject = r), told)(moving);
+  moving.words = moving.wordsP = null; reject(new Error('superseded'));
+  await assert.rejects(old, /superseded/);
+  assert.equal(told.length, 3, 'a superseded job is not a failure');
+
+  const el = (text = '') => ({ textContent: text, hidden: true });
+  const ui = (msg = '') => { const parts = { '.msg': el(msg), 'button[data-a=edit]': el('… writing'), '.exportNoCaps': el() }; return { isConnected: true, parts, querySelector: q => parts[q] }; };
+  const note = new Function('asrP', 'const console = { warn() {} };' + src.match(/const NO_CAPS = .*;/)[0] + fn('captionsFailed') + fn('captionsBack') + 'return { captionsFailed, captionsBack };');
+  const offline = note(null), li = ui(), m = { li };
+  offline.captionsFailed(m, new Error('Failed to fetch'));
+  assert.match(li.parts['.msg'].textContent, /^Captions are unavailable: the caption model did not download.*Retry, or export without captions\.$/);
+  assert.equal(li.parts['button[data-a=edit]'].textContent, '↻ Retry captions', 'the captions button becomes the retry');
+  assert.equal(li.parts['.exportNoCaps'].hidden, false, 'the export without captions is offered');
+  offline.captionsBack(m);
+  assert.deepEqual([li.parts['.msg'].textContent, li.parts['button[data-a=edit]'].textContent, li.parts['.exportNoCaps'].hidden], ['', '✎ Captions', true]);
+  const busyLi = ui('Changed since the last export. Export again.');
+  offline.captionsBack({ li: busyLi });
+  assert.equal(busyLi.parts['.msg'].textContent, 'Changed since the last export. Export again.', 'other notes stay');
+  const loaded = note({}), li2 = ui(); loaded.captionsFailed({ li: li2 }, new Error('boom'));
+  assert.match(li2.parts['.msg'].textContent, /the transcription failed/, 'a model that loaded but failed is not called a download problem');
+  offline.captionsFailed({ li: { ...ui(), isConnected: false } }, new Error('x'));   // a clip of a file closed since: nothing to tell
+  console.log('Caption failure note checks passed.');
 }
 
 // ---- Face framing uses the same normalized target for preview and export ----
