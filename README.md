@@ -1,8 +1,8 @@
 # ClipMill
 
-**Long video in, viral vertical clips out, right in your browser.**
+**ClipMill turns a long video into captioned shorts, without sending the video to a server.**
 
-Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips (1080×1920) with a hook banner and word-by-word captions. Everything runs on your computer: no upload, no credits, unlimited.
+Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips (1080×1920) with a hook banner and word-by-word captions. Everything runs in your browser: no upload, no credits, no sign-up.
 
 👉 **Try it free: https://boltjrbolt-21.github.io/clipmill/**
 
@@ -24,4 +24,4 @@ Free: 3 clips a day with a small watermark. Pro: unlimited clips, no watermark (
 
 ---
 
-🇫🇷 **ClipMill transforme tes vidéos longues en clips verticaux sous-titrés, directement dans ton navigateur.** Zéro upload, zéro crédit, illimité. Essai gratuit sur le lien ci-dessus.
+🇫🇷 **ClipMill transforme tes vidéos longues en clips verticaux sous-titrés, directement dans ton navigateur.** Zéro upload, zéro crédit. Gratuit : 3 clips par jour avec un petit filigrane. Essai sur le lien ci-dessus.
