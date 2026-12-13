@@ -162,3 +162,50 @@ assert.equal(musicWindow(175, 20, 180), 160, 'the window never runs past the end
 assert.equal(musicWindow(-4, 20, 180), 0, 'nor before its start');
 assert.equal(musicWindow(12, 35, 25), 0, 'a song shorter than the clip starts at 0 and loops');
 console.log('ok');
+
+// ---- Moving the clip preserves edited words, deleted words and new edges ----
+const editTools = new Function(fn('rememberCaptionEdit') + fn('captionsForWindow') +
+  'return { rememberCaptionEdit, captionsForWindow };')();
+const edit = editTools.rememberCaptionEdit([], 10, 20, [w('Corrected', 4), w('Keep', 8)]);
+const moved = editTools.captionsForWindow(
+  [w('wrong', 1), w('deleted', 2), w('keep', 5), w('new', 8)], edit, 13, 23);
+assert.deepEqual(moved.map(x => [x.w, x.s]), [['Corrected', 1], ['Keep', 5], ['new', 8]]);
+const restored = editTools.captionsForWindow([w('wrong', 4)], edit, 10, 20);
+assert.deepEqual(restored.map(x => [x.w, x.s]), [['Corrected', 4], ['Keep', 8]]);
+assert.deepEqual(editTools.captionsForWindow([w('not wanted', 2)], editTools.rememberCaptionEdit([], 10, 20, []), 10, 20), []);
+const editedAgain = editTools.rememberCaptionEdit(edit, 13, 23, [w('New correction', 1)]);
+assert.deepEqual(editTools.captionsForWindow([], editedAgain, 10, 20).map(x => x.w), ['New correction']);
+console.log('Caption edit persistence checks passed.');
+
+// ---- Face framing uses the same normalized target for preview and export ----
+const framingTools = new Function(fn('faceFocus') + fn('focusAt') + 'return { faceFocus, focusAt };')();
+assert.equal(framingTools.faceFocus(960, 1920, 1080, 1080, 1920), 0.5);
+assert.equal(framingTools.faceFocus(100, 1920, 1080, 1080, 1920), 0);
+assert.equal(framingTools.faceFocus(1850, 1920, 1080, 1080, 1920), 1);
+const points = [{t: 0, x: 0.2}, {t: 1, x: 0.8}];
+assert.equal(framingTools.focusAt(points, 0.5, 0.3), 0.5);
+assert.equal(framingTools.focusAt(points, 7, 0.3), 0.3);
+assert.equal(framingTools.focusAt([], 0, 0.25), 0.25);
+console.log('Face framing checks passed.');
+
+// ---- The same spoken passage may be shifted across the ownership seam in both chunks ----
+const mergeSentenceBlocks = new Function(fn('mergeSentenceBlocks') + 'return mergeSentenceBlocks;')();
+const seam = [
+  { start: 0, end: 30, words: [{w:'One sentence before.',s:24,e:26},{w:'Une phrase gardée.',s:28.2,e:30}] },
+  { start: 26, end: 56, words: [{w:'Une phrase gardée.',s:1.75,e:4.7},{w:'One sentence after.',s:5,e:7}] }
+];
+assert.deepEqual(mergeBlocks(seam).map(x=>x.w), ['One sentence before.', 'One sentence after.']);
+assert.deepEqual(mergeSentenceBlocks(seam).map(x=>x.w), ['One sentence before.', 'Une phrase gardée.', 'One sentence after.']);
+const duplicate = [
+  { start: 0, end: 30, words: [{w:'Mêmes mots.',s:27.5,e:30}] },
+  { start: 26, end: 56, words: [{w:'MÊMES MOTS',s:2.1,e:4.7},{w:'Après.',s:5,e:6}] }
+];
+assert.deepEqual(mergeSentenceBlocks(duplicate).map(x=>x.w), ['Mêmes mots.', 'Après.']);
+const onlyEdge = [{ start: 0, end: 30, words: [{w:'Visible in one chunk.',s:28.4,e:30}] },
+  { start: 26, end: 56, words: [] }];
+assert.equal(mergeSentenceBlocks(onlyEdge)[0].w, 'Visible in one chunk.');
+const withDeadline = new Function(fn('withDeadline') + 'return withDeadline;')();
+assert.equal(await withDeadline(Promise.resolve('ready'), 20, 'timeout'), 'ready');
+await assert.rejects(withDeadline(new Promise(() => {}), 8, 'timeout'), /timeout/);
+await assert.rejects(withDeadline(Promise.reject(new Error('offline')), 20, 'timeout'), /offline/);
+console.log('Transcript seam and caption deadline checks passed.');
