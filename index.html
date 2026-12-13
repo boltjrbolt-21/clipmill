@@ -11,7 +11,7 @@
 <!-- visit counter (GoatCounter: no cookies, no personal data). Path only: the Polar return URL carries a session token that must never leave the page -->
 <script>window.goatcounter = { path: location.pathname + (/[?&]bought/.test(location.search) ? '?bought' : '') };</script>
 <script data-goatcounter="https://clipmill.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
-<meta name="description" content="Drop a stream, podcast or gameplay video. ClipMill finds the best moments and exports ready-to-post 9:16 clips with captions. No upload, no credits, unlimited.">
+<meta name="description" content="ClipMill turns a long video into captioned 9:16 shorts, without sending the video to a server. Free: 3 clips a day with a small watermark.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23ffe14d'/><path d='M38 28l34 22-34 22z' fill='%23111'/></svg>">
 <style>
 :root{--bg:#0d0d10;--card:#17171c;--line:#2a2a33;--txt:#f2f2f5;--mut:#9a9aa8;--acc:#ffe14d;--acc2:#ff4d6d}
@@ -30,13 +30,21 @@ button:disabled{opacity:.5;cursor:default}
 .primary{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
 .primary:hover{border-color:#fff}
 main{max-width:1180px;margin:0 auto;padding:0 20px}
-#hero{text-align:center;padding:64px 0 40px}
+#hero{text-align:center;padding:44px 0 40px}
 h1{font-size:clamp(32px,5vw,56px);line-height:1.05;margin:0 0 16px;letter-spacing:-1.5px}
 h1 em{font-style:normal;color:var(--acc)}
 .sub{color:var(--mut);font-size:19px;max-width:640px;margin:0 auto 28px}
-#drop{display:block;border:2px dashed #3a3a46;border-radius:18px;padding:44px 20px;max-width:640px;margin:0 auto;cursor:pointer;background:var(--card);transition:.15s}
+#drop{display:block;border:2px dashed #3a3a46;border-radius:18px;padding:28px 20px;max-width:640px;margin:0 auto;cursor:pointer;background:var(--card);transition:.15s}
 #drop.over,#drop:hover{border-color:var(--acc);background:#1d1d16}
 #drop b{font-size:20px;display:block}#drop small{color:var(--mut)}
+.cta{font-size:20px;padding:12px 30px;margin-bottom:10px}
+.free{color:var(--mut);font-size:15px;max-width:640px;margin:14px auto 0}
+#demo{display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;margin:32px auto 0}
+#demo img{width:min(440px,90vw);height:auto;border-radius:10px;display:block}
+#demo video{width:auto;height:340px;aspect-ratio:9/16;border-radius:10px;background:#000;display:block;margin:0 auto}
+#demo figcaption{color:var(--mut);font-size:13px;margin-top:6px}
+#demo .arrow{font-size:36px;color:var(--acc)}
+@media(max-width:700px){#demo{flex-direction:column}#demo .arrow{transform:rotate(90deg)}}
 #notice{max-width:640px;margin:0 auto 16px;padding:12px 16px;border:1px solid var(--acc);border-radius:12px;background:#1d1d16;text-align:left;font-size:15px}
 .chips{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px;color:var(--mut);font-size:14px}
 .chips span{border:1px solid var(--line);border-radius:99px;padding:4px 12px}
@@ -88,7 +96,6 @@ footer{color:var(--mut);font-size:14px;text-align:center;padding:30px 0 50px}
 dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:16px;padding:24px;max-width:440px}
 dialog::backdrop{background:#000a}
 #rv{position:fixed;left:-9999px;top:0;width:4px;height:4px}
-.badge{background:var(--acc);color:#111;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:800}
 </style>
 </head>
 <body>
@@ -99,11 +106,18 @@ dialog::backdrop{background:#000a}
 </header>
 <main>
 <section id="hero">
-  <h1>Long video in.<br><em>Viral vertical clips</em> out.</h1>
-  <p class="sub">Drop a stream, podcast or gameplay video. ClipMill finds the hype moments and exports ready-to-post 9:16 clips with animated captions. Everything runs on your device.</p>
+  <h1>Long video in.<br><em>Captioned shorts</em> out.</h1>
+  <p class="sub">ClipMill turns a long video into captioned shorts, without sending the video to a server.</p>
   <p id="notice" hidden></p>
   <label id="drop"><input id="file" type="file" accept="video/*" hidden>
-    <b><span class="fine">Drop a video here or click to choose</span><span class="coarse">Tap to choose a video</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
+    <span class="btn primary cta">Try it free</span>
+    <b><span class="fine">or drop a video here</span><span class="coarse">Choose a video on this device</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
+  <p class="free">Free: 3 clips a day, each with a small “Made with ClipMill” watermark. No sign-up. <a href="#pricing">Pro</a> removes both limits.</p>
+  <figure id="demo">
+    <div><img src="media/before.jpg" width="640" height="360" alt="Before: a horizontal 16:9 news video, 4 minutes long"><figcaption>Before: a 4-minute 16:9 video</figcaption></div>
+    <span class="arrow" aria-hidden="true">→</span>
+    <div><video src="media/after.mp4" poster="media/after.jpg" width="360" height="640" autoplay muted loop playsinline aria-label="After: the 9:16 clip ClipMill exported from it, with a hook and word-by-word captions"></video><figcaption>After: a real ClipMill export (free plan)</figcaption></div>
+  </figure>
   <div class="chips"><span>No upload</span><span>No credits, no minutes</span><span>Captions in 99 languages</span><span>No sign-up</span></div>
 </section>
 
@@ -161,9 +175,9 @@ dialog::backdrop{background:#000a}
 <section id="pricing">
   <h2>Pricing</h2>
   <div class="cols">
-    <div class="panel plan"><h3>Free</h3><div class="price">$0</div><ul><li>3 clips a day</li><li>All features</li><li>Small "ClipMill" watermark</li></ul></div>
-    <div class="panel plan best"><h3>Pro <span class="badge">POPULAR</span></h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">Get Pro</a></div>
-    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>Pays for itself after ~40K views on a $1 CPM campaign</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
+    <div class="panel plan"><h3>Free</h3><div class="price">$0</div><ul><li>3 exported clips a day</li><li>All features</li><li>Small “Made with ClipMill” watermark</li><li>A failed or cancelled export is not counted</li></ul><a class="btn" href="#hero">Try it free</a></div>
+    <div class="panel plan best"><h3>Pro</h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">Get Pro</a></div>
+    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>No subscription</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
   </div>
 </section>
 
@@ -172,7 +186,8 @@ dialog::backdrop{background:#000a}
   <details><summary>Why is it so cheap compared to other AI clippers?</summary><p>Other tools upload your video to their servers and pay for every minute they process, so they bill you per minute. ClipMill runs on your own computer, so there is nothing to meter.</p></details>
   <details><summary>Is my video really not uploaded?</summary><p>Yes. Once the page and the caption model (about 80 MB, downloaded once) are loaded, turn off your Wi-Fi: finding moments and exporting still work.</p></details>
   <details><summary>Can I use it for clipping campaigns?</summary><p>Yes, that's what it's built for. Always follow each campaign's rules (allowed footage, required tags, disclosure).</p></details>
-  <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on desktop works best (fast captions with WebGPU, MP4 export). Keep the tab visible while a clip exports: it renders in real time.</p></details>
+  <details><summary>What does the free plan include?</summary><p>Every feature, for 3 exported clips a day in this browser. Each free clip carries a small “Made with ClipMill” watermark. An export that fails or that you cancel is not counted. Pro ($9/month) or Lifetime ($39 once) removes the limit and the watermark.</p></details>
+  <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on a computer works best (fast captions with WebGPU, MP4 export). Keep the tab visible while a clip exports: it renders in real time. Phones have much less memory, so long videos may not load there, and iPhone support is still being tested: try a short video first.</p></details>
 </section>
 <footer>ClipMill · Your files never leave your device.</footer>
 </main>
@@ -335,7 +350,7 @@ async function transcribeAll(onProgress) {
   for (let st = 0; st < length; st += BLOCK - OVERLAP) {
     if (cancelled || source !== gen) throw new Error('cancelled');
     const end = Math.min(length, st + BLOCK);
-    const words = await withDeadline(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', language),
+    const words = await withStall(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', language),
       CAPTION_WAIT, 'A transcription block took too long.');
     if (cancelled || source !== gen) throw new Error('cancelled');
     blocks.push({ start: st, end, words });
@@ -564,14 +579,19 @@ function preview(m) {
 }
 
 // ---------- captions (local Whisper) ----------
-const CAPTION_WAIT = 60000;
+const CAPTION_WAIT = 60000;   // give up only after this long without any progress
+let lastSign = 0;
+const alive = () => { lastSign = Date.now(); };   // a sign of progress: model download bytes, a transcribed block
 
-function withDeadline(work, ms, message) {
+// rejects with `message` once nothing has moved for `ms`. A fixed total deadline failed real first exports: the
+// caption model (about 80 MB) took over 60 s to download, so the export gave up while the download was going fine.
+function withStall(work, ms, message) {
+  alive();
   let timer;
-  const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
+  const stalled = new Promise((_, reject) => {
+    timer = setInterval(() => { if (Date.now() - lastSign > ms) reject(new Error(message)); }, Math.min(1000, ms / 4));
   });
-  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+  return Promise.race([work, stalled]).finally(() => clearInterval(timer));
 }
 
 let asrP;
@@ -588,13 +608,14 @@ function asr() {
       // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
       dtype: { encoder_model: 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
       progress_callback: p => {
+        alive();
         if (!active || source !== gen || p.status !== 'progress' || !Number.isFinite(p.progress)) return;
         progress.hidden = false;
         progress.textContent = `Downloading caption model (once): ${Math.round(p.progress)}%`;
       },
     });
   })();
-  asrP = withDeadline(load, CAPTION_WAIT, 'The caption model did not load in time.')
+  asrP = withStall(load, CAPTION_WAIT, 'The caption model stopped downloading.')
     .catch(e => { asrP = null; throw e; })
     .finally(() => { active = false; progress.hidden = true; });
   return asrP;
@@ -686,7 +707,7 @@ function spread(segs) {
 // the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap)
 let asrLock = Promise.resolve();
 function asrRaw(t, audio, mode, language = $('#lang').value) {
-  const run = asrLock.then(() => asrNow(t, audio, mode, language));
+  const run = asrLock.then(() => asrNow(t, audio, mode, language)).then(r => { alive(); return r; });
   asrLock = run.catch(() => {});
   return run;
 }
@@ -697,7 +718,7 @@ function joinWords(words) {
   for (const w of words) {
     const p = out.at(-1);
     // only real elisions (l', d', qu'…), so a quoted word is never glued to its neighbour
-    const stem = p && /^(l|d|j|n|m|t|s|c|qu|jusqu|lorsqu|puisqu|quoiqu)(['’]?)$/i.exec(p.w);
+    const stem = p && /^(l|d|j|n|m|t|s|c|qu|jusqu|lorsqu|puisqu|quoiqu|quelqu|presqu|aujourd)(['’]?)$/i.exec(p.w);
     const elision = stem && (stem[2] ? /^\p{L}/u.test(w.w) : /^['’]\p{L}/u.test(w.w));
     if (p && (elision || /^-\p{L}/u.test(w.w))) { p.w += w.w; p.e = w.e; }
     else out.push({ ...w });
@@ -1254,7 +1275,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
       const skipped = new Promise(resolve => { skip = () => resolve(null); });
       fallback.onclick = skip;
       try {
-        const words = await withDeadline(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions took too long.');
+        const words = await withStall(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions stopped making progress.');
         if (words) { caps = groups(words); showCheck(m); }
         else withoutCaptions = true;
         fallback.hidden = true;

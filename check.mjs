@@ -92,6 +92,10 @@ assert.deepEqual(keepHooks([{ start: 0, end: 30, hook: 'X' }], [{ start: 5, end:
 // ---- the language menu really offers Whisper's 99 languages ----
 assert.equal(new Set(src.match(/const LANGS = '([^']+)'/)[1].split(' ')).size, 99);
 assert.ok(/\[hidden\]\{display:none!important\}/.test(src), 'hidden attribute wins over .btn/.row display');
+// ---- every outside host the page contacts is named in the privacy policy (face framing added storage.googleapis.com) ----
+const privacy = readFileSync(new URL('./privacy.html', import.meta.url), 'utf8');
+for (const host of new Set([...src.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map(x => x[1])))
+  assert.ok(privacy.includes(host.split('.').slice(-2).join('.')), `${host} is not named in privacy.html`);
 // ---- after a memory kill (phone), each step falls back one notch and says why ----
 assert.equal(recovery('captions', { lite: false }).flag, 'cm_lite', 'captions crash -> light model');
 assert.equal(recovery('captions', { lite: true }).flag, 'cm_nocaps', 'crash again with the light model -> captions off');
@@ -104,6 +108,8 @@ assert.equal(recovery('whatever', {}).text, '');
 const jw = joinWords([w('Moscou', 0), w('convoque', .4), w('l', .8), w("'ambassadeur", .9), w('qu', 1.5), w("'aucun", 1.6), w('dit', 2), w('-il', 2.2), w("c'", 2.6), w('est', 2.7), w("'quoted'", 3), w("don't", 3.4)]);
 assert.deepEqual(jw.map(x => x.w), ['Moscou', 'convoque', "l'ambassadeur", "qu'aucun", 'dit-il', "c'est", "'quoted'", "don't"]);
 assert.ok(jw[2].s === 0.8 && Math.abs(jw[2].e - 1.2) < 1e-9, 'the joined word spans both parts');
+// seen in a real export: Whisper heard « aujourd | 'hui » and the caption read AUJOURD 'HUI
+assert.deepEqual(joinWords([w("C'est", 0), w('tout', .3), w('pour', .6), w('aujourd', .9), w("'hui.", 1.2), w('quelqu', 2), w("'un", 2.3)]).map(x => x.w), ["C'est", 'tout', 'pour', "aujourd'hui.", "quelqu'un"]);
 // ---- editing caption text keeps the timing ----
 const base = [w('Musclou', 0), w('convoque', 1), w("l'ambosadeur", 2), w('de', 3), w('France', 4)];
 const fixed = retime(base, "Moscou convoque l'ambassadeur de France");
@@ -204,8 +210,12 @@ assert.deepEqual(mergeSentenceBlocks(duplicate).map(x=>x.w), ['Mêmes mots.', 'A
 const onlyEdge = [{ start: 0, end: 30, words: [{w:'Visible in one chunk.',s:28.4,e:30}] },
   { start: 26, end: 56, words: [] }];
 assert.equal(mergeSentenceBlocks(onlyEdge)[0].w, 'Visible in one chunk.');
-const withDeadline = new Function(fn('withDeadline') + 'return withDeadline;')();
-assert.equal(await withDeadline(Promise.resolve('ready'), 20, 'timeout'), 'ready');
-await assert.rejects(withDeadline(new Promise(() => {}), 8, 'timeout'), /timeout/);
-await assert.rejects(withDeadline(Promise.reject(new Error('offline')), 20, 'timeout'), /offline/);
+const { withStall, alive } = new Function('let lastSign = 0; const alive = () => { lastSign = Date.now(); };' + fn('withStall') + 'return { withStall, alive };')();
+assert.equal(await withStall(Promise.resolve('ready'), 20, 'timeout'), 'ready');
+await assert.rejects(withStall(new Promise(() => {}), 8, 'timeout'), /timeout/);
+await assert.rejects(withStall(Promise.reject(new Error('offline')), 20, 'timeout'), /offline/);
+// seen on a real first export: the caption model downloaded for more than 60 s and the export gave up mid-download.
+// Work that keeps moving (download progress, transcribed blocks) runs past the limit; only a stall stops it.
+const slowButMoving = new Promise(res => { let n = 0; const t = setInterval(() => { alive(); if (++n === 15) { clearInterval(t); res('done'); } }, 20); });
+assert.equal(await withStall(slowButMoving, 150, 'timeout'), 'done', 'over 300 ms of steady progress outlasts a 150 ms stall limit');
 console.log('Transcript seam and caption deadline checks passed.');
