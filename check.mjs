@@ -187,3 +187,25 @@ assert.equal(framingTools.focusAt(points, 0.5, 0.3), 0.5);
 assert.equal(framingTools.focusAt(points, 7, 0.3), 0.3);
 assert.equal(framingTools.focusAt([], 0, 0.25), 0.25);
 console.log('Face framing checks passed.');
+
+// ---- The same spoken passage may be shifted across the ownership seam in both chunks ----
+const mergeSentenceBlocks = new Function(fn('mergeSentenceBlocks') + 'return mergeSentenceBlocks;')();
+const seam = [
+  { start: 0, end: 30, words: [{w:'One sentence before.',s:24,e:26},{w:'Une phrase gardée.',s:28.2,e:30}] },
+  { start: 26, end: 56, words: [{w:'Une phrase gardée.',s:1.75,e:4.7},{w:'One sentence after.',s:5,e:7}] }
+];
+assert.deepEqual(mergeBlocks(seam).map(x=>x.w), ['One sentence before.', 'One sentence after.']);
+assert.deepEqual(mergeSentenceBlocks(seam).map(x=>x.w), ['One sentence before.', 'Une phrase gardée.', 'One sentence after.']);
+const duplicate = [
+  { start: 0, end: 30, words: [{w:'Mêmes mots.',s:27.5,e:30}] },
+  { start: 26, end: 56, words: [{w:'MÊMES MOTS',s:2.1,e:4.7},{w:'Après.',s:5,e:6}] }
+];
+assert.deepEqual(mergeSentenceBlocks(duplicate).map(x=>x.w), ['Mêmes mots.', 'Après.']);
+const onlyEdge = [{ start: 0, end: 30, words: [{w:'Visible in one chunk.',s:28.4,e:30}] },
+  { start: 26, end: 56, words: [] }];
+assert.equal(mergeSentenceBlocks(onlyEdge)[0].w, 'Visible in one chunk.');
+const withDeadline = new Function(fn('withDeadline') + 'return withDeadline;')();
+assert.equal(await withDeadline(Promise.resolve('ready'), 20, 'timeout'), 'ready');
+await assert.rejects(withDeadline(new Promise(() => {}), 8, 'timeout'), /timeout/);
+await assert.rejects(withDeadline(Promise.reject(new Error('offline')), 20, 'timeout'), /offline/);
+console.log('Transcript seam and caption deadline checks passed.');
