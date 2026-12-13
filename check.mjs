@@ -293,6 +293,28 @@ console.log('Shift transcription checks passed.');
   console.log('Caption failure note checks passed.');
 }
 
+// ---- A video whose picture the browser cannot draw, and a refused share sheet, are said instead of silent ----
+{
+  // seen: a ProRes .mov in Chrome (sound read, picture not) gave a "Done ✓" export of one frozen frame, and it was counted
+  const noPicture = new Function('return ' + src.match(/const noPicture = (.*);/)[1])();
+  assert.equal(noPicture({ readyState: 4, videoWidth: 0 }), true, 'sound only: no picture');
+  assert.equal(noPicture({ readyState: 4, videoWidth: 1920 }), false);
+  assert.equal(noPicture({ readyState: 0, videoWidth: 0 }), false, 'not loaded yet (iOS before a tap) is not "no picture"');
+  assert.match(src, /async function exportClip[\s\S]*?if \(noPicture\(rv\)\)[\s\S]*?usedToday\(\) >= CFG\.freePerDay[\s\S]*?showSaveFilePicker/, 'refused before the quota and the save dialog');
+  // seen in the phone path: a refused share (NotAllowedError, which iOS gives on repeated shares) left « Done ✓ Tap Save / Share »
+  const shareWith = share => new Function('navigator', src.match(/const SHARE_FAILED = .*;/)[0] + fn('shareClip') + 'return shareClip;')({ share });
+  const note = () => { const el = { textContent: 'Done ✓ Tap Save / Share' }; return { el, li: { querySelector: () => el } }; };
+  let opened = false; const ok = note();
+  const pending = shareWith(async d => { opened = d.files.length === 1; })({ file: 'clip' }, ok.li);
+  assert.ok(opened, 'the sheet is asked for inside the tap, before anything is awaited');
+  await pending; assert.equal(ok.el.textContent, 'Done ✓ Tap Save / Share');
+  const refused = note(); await shareWith(async () => { throw new DOMException('refused', 'NotAllowedError'); })({ file: 'clip' }, refused.li);
+  assert.match(refused.el.textContent, /did not open.*Download/, 'a refusal points to the download link');
+  const cancelled = note(); await shareWith(async () => { throw new DOMException('closed', 'AbortError'); })({ file: 'clip' }, cancelled.li);
+  assert.equal(cancelled.el.textContent, 'Done ✓ Tap Save / Share', 'closing the sheet is not an error');
+  console.log('Picture and share checks passed.');
+}
+
 // ---- Face framing uses the same normalized target for preview and export ----
 const framingTools = new Function(fn('faceFocus') + fn('focusAt') + 'return { faceFocus, focusAt };')();
 assert.equal(framingTools.faceFocus(960, 1920, 1080, 1080, 1920), 0.5);
