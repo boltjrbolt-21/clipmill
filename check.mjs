@@ -104,6 +104,8 @@ assert.equal(recovery('whatever', {}).text, '');
 const jw = joinWords([w('Moscou', 0), w('convoque', .4), w('l', .8), w("'ambassadeur", .9), w('qu', 1.5), w("'aucun", 1.6), w('dit', 2), w('-il', 2.2), w("c'", 2.6), w('est', 2.7), w("'quoted'", 3), w("don't", 3.4)]);
 assert.deepEqual(jw.map(x => x.w), ['Moscou', 'convoque', "l'ambassadeur", "qu'aucun", 'dit-il', "c'est", "'quoted'", "don't"]);
 assert.ok(jw[2].s === 0.8 && Math.abs(jw[2].e - 1.2) < 1e-9, 'the joined word spans both parts');
+// seen in a real export: Whisper heard « aujourd | 'hui » and the caption read AUJOURD 'HUI
+assert.deepEqual(joinWords([w("C'est", 0), w('tout', .3), w('pour', .6), w('aujourd', .9), w("'hui.", 1.2), w('quelqu', 2), w("'un", 2.3)]).map(x => x.w), ["C'est", 'tout', 'pour', "aujourd'hui.", "quelqu'un"]);
 // ---- editing caption text keeps the timing ----
 const base = [w('Musclou', 0), w('convoque', 1), w("l'ambosadeur", 2), w('de', 3), w('France', 4)];
 const fixed = retime(base, "Moscou convoque l'ambassadeur de France");

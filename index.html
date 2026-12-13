@@ -703,7 +703,7 @@ function joinWords(words) {
   for (const w of words) {
     const p = out.at(-1);
     // only real elisions (l', d', qu'…), so a quoted word is never glued to its neighbour
-    const stem = p && /^(l|d|j|n|m|t|s|c|qu|jusqu|lorsqu|puisqu|quoiqu)(['’]?)$/i.exec(p.w);
+    const stem = p && /^(l|d|j|n|m|t|s|c|qu|jusqu|lorsqu|puisqu|quoiqu|quelqu|presqu|aujourd)(['’]?)$/i.exec(p.w);
     const elision = stem && (stem[2] ? /^\p{L}/u.test(w.w) : /^['’]\p{L}/u.test(w.w));
     if (p && (elision || /^-\p{L}/u.test(w.w))) { p.w += w.w; p.e = w.e; }
     else out.push({ ...w });
