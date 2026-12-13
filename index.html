@@ -140,7 +140,8 @@ dialog::backdrop{background:#000a}
     </div>
     <div class="panel">
       <div class="row" style="justify-content:space-between"><b>Detected moments</b><label class="t" style="display:flex;gap:6px;align-items:center;cursor:pointer" title="Burn word-by-word captions into the exported clips"><input type="checkbox" id="capsOn" checked>Captions</label><span class="t" id="left"></span><button id="all" class="primary sm">Export all</button></div>
-      <div id="status"></div>
+      <div id="status" role="status"></div>
+      <div class="t" id="modelStatus" hidden></div>
       <div id="anal" class="row" hidden><progress id="aprog" max="1" value="0" style="flex:1"></progress><button id="cancel" class="sm">Cancel</button></div>
       <div id="fallback" class="row" hidden style="margin-bottom:8px"><button id="toPeaks" class="sm">Use Audio peaks instead</button></div>
       <ol id="moments"></ol>
@@ -258,7 +259,7 @@ async function load(f) {
   if (analysing) cancelled = true;   // a new file replaces any analysis still running
   srcWords = null; srcKey = ''; gen++; pcm = null;
   moments = []; renderList(); status('Reading the audio… (stays on your device)');
-  $('#notice').hidden = true; crumb('load');
+  $('#notice').hidden = true; $('#modelStatus').hidden = true; crumb('load');
   const source = gen;
   try {
     const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
@@ -327,19 +328,21 @@ $('#lang').onchange = () => { if ($('#mode').value === 'podcast' && !busy) detec
 let srcWords = null, srcKey = '', analysing = false, cancelled = false, gen = 0;   // gen: bumped per loaded file
 const BLOCK = 30, OVERLAP = 4;   // Whisper hears 30 s at a time; 4 s overlap so no word is cut at a block edge
 
-// The whole source is read in sentence mode only: it never drops speech (the per-word mode can skip whole stretches,
-// see wordsOf) and costs one pass. Word times inside a sentence are spread evenly: good enough to rank and cut clips;
-// each clip's captions get exact word times when it is previewed or exported.
+// Whole-source speech ranks clips with approximate word times; each clip still has its own caption pass.
 async function transcribeAll(onProgress) {
+  const audio = pcm, length = dur, source = gen, language = $('#lang').value;
   const t = await asr(), blocks = [];
-  for (let st = 0; st < dur; st += BLOCK - OVERLAP) {
-    if (cancelled) throw new Error('cancelled');
-    const end = Math.min(dur, st + BLOCK);
-    blocks.push({ start: st, end, words: await asrRaw(t, pcm.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg') });
-    onProgress(end / dur);
-    if (end >= dur) break;
+  for (let st = 0; st < length; st += BLOCK - OVERLAP) {
+    if (cancelled || source !== gen) throw new Error('cancelled');
+    const end = Math.min(length, st + BLOCK);
+    const words = await withDeadline(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', language),
+      CAPTION_WAIT, 'A transcription block took too long.');
+    if (cancelled || source !== gen) throw new Error('cancelled');
+    blocks.push({ start: st, end, words });
+    onProgress(end / length);
+    if (end >= length) break;
   }
-  return spread(mergeBlocks(blocks));
+  return spread(mergeSentenceBlocks(blocks));
 }
 
 async function podcastDetect() {
@@ -401,9 +404,10 @@ function renderList() {
       <div class="check" data-a="edit" hidden title="Open the captions to fix them"></div>
       <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
       <textarea rows="4" hidden spellcheck="false" placeholder="The captions of this clip. Fix any word: its timing is kept."></textarea>
-      <div class="row"><button class="primary sm" data-a="export">Export clip</button><button class="primary sm" data-a="share" hidden>Save / Share</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
+      <div class="row"><button class="primary sm" data-a="export">Export clip</button><button class="sm exportNoCaps" hidden>Export without captions</button><button class="primary sm" data-a="share" hidden>Save / Share</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
       <progress max="1" value="0" hidden></progress>`;
     m.li = li; ol.append(li);
+    li.querySelector('.exportNoCaps').onclick = () => exportClip(m, li, null, true);
     const inp = li.querySelector('input'); inp.value = m.hook;
     inp.oninput = () => { m.hook = inp.value; stale(m); select(m); };
     inp.onfocus = () => select(m);
@@ -560,9 +564,22 @@ function preview(m) {
 }
 
 // ---------- captions (local Whisper) ----------
+const CAPTION_WAIT = 60000;
+
+function withDeadline(work, ms, message) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
 let asrP;
 function asr() {
-  return asrP ??= (async () => {
+  if (asrP) return asrP;
+  let active = true;
+  const source = gen, progress = $('#modelStatus');
+  const load = (async () => {
     const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
     const lite = LITE();   // the light model gets French badly wrong (measured), so it is only the fallback after a crash
     const gpu = !lite && !PHONE && !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
@@ -570,15 +587,23 @@ function asr() {
       device: gpu ? 'webgpu' : 'wasm',
       // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
       dtype: { encoder_model: 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
-      progress_callback: p => p.status === 'progress' && status(`Downloading caption model (once): ${Math.round(p.progress)}%`),
+      progress_callback: p => {
+        if (!active || source !== gen || p.status !== 'progress' || !Number.isFinite(p.progress)) return;
+        progress.hidden = false;
+        progress.textContent = `Downloading caption model (once): ${Math.round(p.progress)}%`;
+      },
     });
-  })().catch(e => { asrP = null; throw e; });
+  })();
+  asrP = withDeadline(load, CAPTION_WAIT, 'The caption model did not load in time.')
+    .catch(e => { asrP = null; throw e; })
+    .finally(() => { active = false; progress.hidden = true; });
+  return asrP;
 }
 
 async function transcribe(m) {
-  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
+  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)), language = $('#lang').value;
   const t = await asr();
-  return wordsOf(t, audio);
+  return wordsOf(t, audio, language);
 }
 
 // a clip's caption words; one transcription at most, shared by the preview and the export
@@ -600,26 +625,26 @@ function ensureWords(m) {
 // whole sentences (measured: 7 words out of 80 on one 30 s news block). Its sentence mode never skips but only times
 // whole sentences. So both run; every sentence where the word pass came back short is redone on its own (short audio
 // does not skip), and if that still fails its words are spread evenly over the sentence.
-async function wordsOf(t, audio) {
-  let words = await blockwise(audio, 20, 3, a => asrRaw(t, a, 'word'));
-  const segs = await blockwise(audio, BLOCK, OVERLAP, a => asrRaw(t, a, 'seg'));
+async function wordsOf(t, audio, language) {
+  let words = await blockwise(audio, 20, 3, a => asrRaw(t, a, 'word', language));
+  const segs = await blockwise(audio, BLOCK, OVERLAP, a => asrRaw(t, a, 'seg', language), mergeSentenceBlocks);
   for (const g of runs(missing(segs, words))) {
     const s0 = Math.max(0, g.s - 0.3), e0 = Math.min(audio.length / SR, g.e + 0.3);
-    const again = (await asrRaw(t, audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
+    const again = (await asrRaw(t, audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word', language)).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
     words = patchWords(words, g, again);
   }
   return words;
 }
 
 // run f on blocks of at most `len` s overlapping by `ov` s, results merged at the middle of each overlap
-async function blockwise(audio, len, ov, f) {
+async function blockwise(audio, len, ov, f, merge = mergeBlocks) {
   const d = audio.length / SR, blocks = [];
   for (let st = 0; st < d; st += len - ov) {
     const end = Math.min(d, st + len);
     blocks.push({ start: st, end, words: await f(audio.subarray(Math.floor(st * SR), Math.floor(end * SR))) });
     if (end >= d) break;
   }
-  return mergeBlocks(blocks);
+  return merge(blocks);
 }
 
 // sentences (from the sentence pass) whose span holds far fewer timed words than their text: the word pass skipped them
@@ -660,8 +685,8 @@ function spread(segs) {
 
 // the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap)
 let asrLock = Promise.resolve();
-function asrRaw(t, audio, mode) {
-  const run = asrLock.then(() => asrNow(t, audio, mode));
+function asrRaw(t, audio, mode, language = $('#lang').value) {
+  const run = asrLock.then(() => asrNow(t, audio, mode, language));
   asrLock = run.catch(() => {});
   return run;
 }
@@ -682,13 +707,13 @@ function joinWords(words) {
 
 // audio (at most 30 s) -> 'word': [{w, s, e}] one per word; 'seg': [{w: sentence text, s, e}] one per sentence.
 // Times are relative to the start of `audio`.
-async function asrNow(t, audio, mode) {
-  const opt = { language: $('#lang').value, task: 'transcribe' }, d = audio.length / SR;
+async function asrNow(t, audio, mode, language) {
+  const opt = { language, task: 'transcribe' }, d = audio.length / SR;
   if (mode === 'word') {
     try {
       const r = await t(audio, { ...opt, return_timestamps: 'word' });
       return joinWords(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w));
-    } catch (e) { console.warn('word timestamps failed, falling back to sentences', e); return spread(await asrNow(t, audio, 'seg')); }
+    } catch (e) { console.warn('word timestamps failed, falling back to sentences', e); return spread(await asrNow(t, audio, 'seg', language)); }
   }
   const r = await t(audio, { ...opt, return_timestamps: true });
   return r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0] ?? 0, e: Math.min(d, c.timestamp[1] ?? d) })).filter(x => x.w);
@@ -725,6 +750,47 @@ function mergeBlocks(blocks) {
     }
   });
   return out;
+}
+
+// Sentence timestamps can straddle a seam or jitter across it in opposite directions.
+// Keep the usual owner for each segment, then recover a rejected segment if its neighbor did not cover it.
+function mergeSentenceBlocks(blocks) {
+  const preferred = blocks.map(() => []), fringe = [];
+  const normalize = value => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  blocks.forEach((b, i) => {
+    const lo = i ? (blocks[i - 1].end + b.start) / 2 : -Infinity;
+    const hi = i + 1 < blocks.length ? (b.end + blocks[i + 1].start) / 2 : Infinity;
+    for (const w of b.words) {
+      const s = Math.max(b.start, b.start + w.s), e = Math.min(b.end, b.start + w.e);
+      if (!w.w.trim() || !(e > s)) continue;
+      const seg = { w: w.w, s, e, text: normalize(w.w), i, preferred: s >= lo && s < hi };
+      if (seg.preferred) preferred[i].push(seg); else fringe.push(seg);
+    }
+  });
+  const neighborMatches = (a, b) => {
+    const overlap = Math.min(a.e, b.e) - Math.max(a.s, b.s);
+    return overlap > 0 && ((a.text && a.text === b.text) ||
+      (overlap / (a.e - a.s) >= 0.5 && b.text && (' ' + b.text + ' ').includes(' ' + a.text + ' ')));
+  };
+  const accepted = blocks.map(() => []);
+  const neighbors = i => [...(accepted[i - 1] || []), ...(accepted[i + 1] || [])];
+  for (let i = 0; i < preferred.length; i++) for (const item of preferred[i]) {
+    const same = neighbors(i).find(other => neighborMatches(item, other) || neighborMatches(other, item));
+    if (!same) accepted[i].push(item);
+    else if (item.text.length > same.text.length) {
+      accepted[same.i].splice(accepted[same.i].indexOf(same), 1); accepted[i].push(item);
+    }
+  }
+  for (const item of fringe.sort((a, b) => b.text.length - a.text.length || a.s - b.s)) {
+    const nearby = neighbors(item.i);
+    if (nearby.some(other => neighborMatches(item, other))) continue;
+    const center = (item.s + item.e) / 2, covering = nearby.find(o => o.s <= center && center <= o.e);
+    if (!covering) accepted[item.i].push(item);
+    else if (neighborMatches(covering, item) && item.text.length > covering.text.length) {
+      accepted[covering.i].splice(accepted[covering.i].indexOf(covering), 1); accepted[item.i].push(item);
+    }
+  }
+  return accepted.flat().sort((a, b) => a.s - b.s).map(({ w, s, e }) => ({ w, s, e }));
 }
 
 // words -> sentences, split on end punctuation or a pause over 0.8 s
@@ -1140,7 +1206,7 @@ if (localStorage.cm_dest) $('#dest').value = localStorage.cm_dest;
 $('#dest').onchange = () => localStorage.cm_dest = $('#dest').value;
 const askWhere = () => canPick && $('#dest').value === 'ask';
 
-async function exportClip(m, li, dir) {
+async function exportClip(m, li, dir, withoutCaptions = false) {
   if (busy) return;
   if (!MIME || typeof rc.captureStream !== 'function') {
     li.querySelector('.msg').textContent = 'This browser cannot export video. Try an updated Safari or Chrome.';
@@ -1149,6 +1215,8 @@ async function exportClip(m, li, dir) {
   if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a'), sh = li.querySelector('[data-a=share]');
   const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${EXT}`;
+  const fallback = li.querySelector('.exportNoCaps');
+  fallback.hidden = true;
   busy = true; dl.hidden = sh.hidden = true; bar.hidden = false; bar.value = 0;
   const renderControls = ['layout', 'focus', 'caps', 'capsOn', 'hl', 'cpos', 'lang', 'music', 'musicVol', 'duck'].map(id => $('#' + id));
   const oldDisabled = renderControls.map(el => el.disabled);
@@ -1178,9 +1246,22 @@ async function exportClip(m, li, dir) {
       if (framing.status === 'cancelled') { m.framing = null; framing = framingFor(m); await framing.promise; }
     }
     let caps = null;
-    if ($('#caps').value === '1') {
+    if (!withoutCaptions && $('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
-      caps = groups(await ensureWords(m)); showCheck(m);
+      fallback.hidden = false; fallback.disabled = false;
+      const retry = fallback.onclick;
+      let skip;
+      const skipped = new Promise(resolve => { skip = () => resolve(null); });
+      fallback.onclick = skip;
+      try {
+        const words = await withDeadline(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions took too long.');
+        if (words) { caps = groups(words); showCheck(m); }
+        else withoutCaptions = true;
+        fallback.hidden = true;
+      } catch {
+        msg.textContent = 'Captions are unavailable. Retry, or export without captions.';
+        return false;
+      } finally { fallback.onclick = retry; }
     }
     // A hidden page gets no video frames to draw while the sound keeps playing: the picture would freeze, the captions
     // drift and the clip overrun. So the export only runs while the page is visible, and waits otherwise.
@@ -1241,8 +1322,11 @@ async function exportClip(m, li, dir) {
     handle = null;
     if (!isPro()) bumpUsed();
     syncPro();
+    if (withoutCaptions) msg.textContent += ' · no captions';
+    return true;
   } catch (e) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
+    return false;
   } finally {
     cancelFrame?.(); rv.pause();
     if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
@@ -1257,7 +1341,9 @@ async function exportClip(m, li, dir) {
 $('#all').onclick = async () => {
   let dir;   // one folder for the whole batch instead of a dialog per clip
   if (askWhere()) { try { dir = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }
-  for (const m of moments) { await exportClip(m, m.li, dir); if (!isPro() && usedToday() >= CFG.freePerDay) break; }
+  for (const m of moments) {
+    if (!await exportClip(m, m.li, dir) || (!isPro() && usedToday() >= CFG.freePerDay)) break;
+  }
 };
 
 // ---------- free quota & Pro license ----------
