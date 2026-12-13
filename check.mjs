@@ -204,8 +204,12 @@ assert.deepEqual(mergeSentenceBlocks(duplicate).map(x=>x.w), ['Mêmes mots.', 'A
 const onlyEdge = [{ start: 0, end: 30, words: [{w:'Visible in one chunk.',s:28.4,e:30}] },
   { start: 26, end: 56, words: [] }];
 assert.equal(mergeSentenceBlocks(onlyEdge)[0].w, 'Visible in one chunk.');
-const withDeadline = new Function(fn('withDeadline') + 'return withDeadline;')();
-assert.equal(await withDeadline(Promise.resolve('ready'), 20, 'timeout'), 'ready');
-await assert.rejects(withDeadline(new Promise(() => {}), 8, 'timeout'), /timeout/);
-await assert.rejects(withDeadline(Promise.reject(new Error('offline')), 20, 'timeout'), /offline/);
+const { withStall, alive } = new Function('let lastSign = 0; const alive = () => { lastSign = Date.now(); };' + fn('withStall') + 'return { withStall, alive };')();
+assert.equal(await withStall(Promise.resolve('ready'), 20, 'timeout'), 'ready');
+await assert.rejects(withStall(new Promise(() => {}), 8, 'timeout'), /timeout/);
+await assert.rejects(withStall(Promise.reject(new Error('offline')), 20, 'timeout'), /offline/);
+// seen on a real first export: the caption model downloaded for more than 60 s and the export gave up mid-download.
+// Work that keeps moving (download progress, transcribed blocks) runs past the limit; only a stall stops it.
+const slowButMoving = new Promise(res => { let n = 0; const t = setInterval(() => { alive(); if (++n === 15) { clearInterval(t); res('done'); } }, 20); });
+assert.equal(await withStall(slowButMoving, 150, 'timeout'), 'done', 'over 300 ms of steady progress outlasts a 150 ms stall limit');
 console.log('Transcript seam and caption deadline checks passed.');

@@ -335,7 +335,7 @@ async function transcribeAll(onProgress) {
   for (let st = 0; st < length; st += BLOCK - OVERLAP) {
     if (cancelled || source !== gen) throw new Error('cancelled');
     const end = Math.min(length, st + BLOCK);
-    const words = await withDeadline(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', language),
+    const words = await withStall(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', language),
       CAPTION_WAIT, 'A transcription block took too long.');
     if (cancelled || source !== gen) throw new Error('cancelled');
     blocks.push({ start: st, end, words });
@@ -564,14 +564,19 @@ function preview(m) {
 }
 
 // ---------- captions (local Whisper) ----------
-const CAPTION_WAIT = 60000;
+const CAPTION_WAIT = 60000;   // give up only after this long without any progress
+let lastSign = 0;
+const alive = () => { lastSign = Date.now(); };   // a sign of progress: model download bytes, a transcribed block
 
-function withDeadline(work, ms, message) {
+// rejects with `message` once nothing has moved for `ms`. A fixed total deadline failed real first exports: the
+// caption model (about 80 MB) took over 60 s to download, so the export gave up while the download was going fine.
+function withStall(work, ms, message) {
+  alive();
   let timer;
-  const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
+  const stalled = new Promise((_, reject) => {
+    timer = setInterval(() => { if (Date.now() - lastSign > ms) reject(new Error(message)); }, Math.min(1000, ms / 4));
   });
-  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+  return Promise.race([work, stalled]).finally(() => clearInterval(timer));
 }
 
 let asrP;
@@ -588,13 +593,14 @@ function asr() {
       // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
       dtype: { encoder_model: 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
       progress_callback: p => {
+        alive();
         if (!active || source !== gen || p.status !== 'progress' || !Number.isFinite(p.progress)) return;
         progress.hidden = false;
         progress.textContent = `Downloading caption model (once): ${Math.round(p.progress)}%`;
       },
     });
   })();
-  asrP = withDeadline(load, CAPTION_WAIT, 'The caption model did not load in time.')
+  asrP = withStall(load, CAPTION_WAIT, 'The caption model stopped downloading.')
     .catch(e => { asrP = null; throw e; })
     .finally(() => { active = false; progress.hidden = true; });
   return asrP;
@@ -686,7 +692,7 @@ function spread(segs) {
 // the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap)
 let asrLock = Promise.resolve();
 function asrRaw(t, audio, mode, language = $('#lang').value) {
-  const run = asrLock.then(() => asrNow(t, audio, mode, language));
+  const run = asrLock.then(() => asrNow(t, audio, mode, language)).then(r => { alive(); return r; });
   asrLock = run.catch(() => {});
   return run;
 }
@@ -1254,7 +1260,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
       const skipped = new Promise(resolve => { skip = () => resolve(null); });
       fallback.onclick = skip;
       try {
-        const words = await withDeadline(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions took too long.');
+        const words = await withStall(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions stopped making progress.');
         if (words) { caps = groups(words); showCheck(m); }
         else withoutCaptions = true;
         fallback.hidden = true;
