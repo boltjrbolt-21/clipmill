@@ -119,8 +119,9 @@ dialog::backdrop{background:#000a}
         <label>Find moments by<select id="mode"><option value="peaks" selected>Audio peaks (fast)</option><option value="podcast">Podcast: what's said</option></select></label>
         <label>Clip length<select id="len"><option>20</option><option selected>35</option><option>45</option><option>60</option><option>90</option></select></label>
         <label>How many clips<select id="count"><option>5</option><option selected>8</option><option>12</option><option>20</option></select></label>
-        <label>Layout<select id="layout"><option value="blur">Fit + blurred background</option><option value="crop">Fill (crop)</option></select></label>
-        <label>Crop focus <input id="focus" type="range" min="0" max="100" value="50"></label>
+        <label>Layout<select id="layout"><option value="blur">Fit + blurred background</option><option value="crop">Fill (crop)</option><option value="face">Fill (follow face)</option></select></label>
+        <label>Crop focus (manual / fallback) <input id="focus" type="range" min="0" max="100" value="50"></label>
+        <p class="t" id="framingStatus" role="status" hidden style="grid-column:1/-1;margin:0"></p>
         <label>Captions<select id="caps"><option value="1">Animated captions</option><option value="0">No captions</option></select></label>
         <label>Speech language<select id="lang"></select></label>
         <label>Caption color<select id="hl"><option value="#FFE14D">Yellow</option><option value="#4DFF88">Green</option><option value="#FF4D6D">Red</option><option value="#4DC3FF">Blue</option></select></label>
@@ -247,7 +248,7 @@ drop.ondragleave = () => drop.classList.remove('over');
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); };
 
 async function load(f) {
-  if (!f) return;
+  if (!f || busy) return;
   if (!f.type.startsWith('video/')) return alert('Please choose a video file.');
   // ponytail: whole file read into memory, fine up to ~2 GB; stream-demux the audio track if users bring bigger VODs
   if (f.size > 2.5e9) return alert('This file is over 2.5 GB. Trim it first (or export the part you want) and try again.');
@@ -255,15 +256,18 @@ async function load(f) {
   player.src = rv.src = URL.createObjectURL(f);
   $('#studio').hidden = false; $('#studio').scrollIntoView({ behavior: 'smooth' });
   if (analysing) cancelled = true;   // a new file replaces any analysis still running
-  srcWords = null; srcKey = ''; gen++;
+  srcWords = null; srcKey = ''; gen++; pcm = null;
   moments = []; renderList(); status('Reading the audio… (stays on your device)');
   $('#notice').hidden = true; crumb('load');
+  const source = gen;
   try {
     const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
+    if (source !== gen) return;
     pcm = buf.getChannelData(0); dur = buf.duration;
   } catch {
+    if (source !== gen) return;
     pcm = null; return status('Could not read the sound of this file. Try an MP4, MOV or WebM with audio.');
-  } finally { uncrumb('load'); }
+  } finally { if (source === gen) uncrumb('load'); }
   analyse(); detect();
 }
 
@@ -404,13 +408,25 @@ function renderList() {
     inp.oninput = () => { m.hook = inp.value; stale(m); select(m); };
     inp.onfocus = () => select(m);
     const ta = li.querySelector('textarea');
-    ta.oninput = () => { m.words = retime(m.base, ta.value); stale(m); select(m); };
+    ta.oninput = () => {
+      if (busy || !m.base) return;
+      m.words = retime(m.base, ta.value);
+      m.captionEdits = rememberCaptionEdit(m.captionEdits || [], m.start, m.end, m.words);
+      stale(m); select(m);
+    };
     li.onclick = e => {
-      const a = e.target.dataset.a; if (!a) return;
+      const a = e.target.dataset.a; if (!a || busy) return;
       if (a === 'play') preview(m);
       if (a === 'back' || a === 'fwd') {
         const d = a === 'back' ? -3 : 3, len = m.end - m.start;
-        m.start = Math.max(0, Math.min(dur - len, m.start + d)); m.end = m.start + len; m.words = m.wordsP = m.base = null; ta.hidden = true;
+        const start = Math.max(0, Math.min(dur - len, m.start + d));
+        if (start === m.start) return;
+        m.start = start; m.end = start + len;
+        m.words = m.wordsP = m.base = null; ta.hidden = true;
+        if (m.captionEdits?.length && $('#caps').value === '1') {
+          const windowStart = start;
+          ensureWords(m).then(() => { if (m.start === windowStart && sel === m) select(m); }, () => {});
+        }
         li.querySelector('.t').textContent = `${fmt(m.start)} → ${fmt(m.end)} (${Math.round(len)}s)`; drawWave();
         stale(m); select(m); if (player.paused) player.currentTime = m.start;
       }
@@ -419,7 +435,12 @@ function renderList() {
         const btn = li.querySelector('button[data-a=edit]');   // the check line opens the editor too, but keeps its own text
         if (!ta.hidden) { if (e.target === btn) ta.hidden = true; else ta.focus(); return; }
         select(m); btn.textContent = '… writing';
-        ensureWords(m).then(w => { m.base ??= w.map(x => ({ ...x })); ta.value = m.words.map(x => x.w).join(' '); ta.hidden = false; select(m); ta.focus(); }, () => {})
+        const windowStart = m.start, source = gen;
+        ensureWords(m).then(w => {
+          if (!w || source !== gen || m.start !== windowStart || !m.li?.isConnected || busy) return;
+          m.base ??= w.map(x => ({ ...x })); ta.value = w.map(x => x.w).join(' ');
+          ta.hidden = false; select(m); ta.focus();
+        }, () => {})
           .finally(() => btn.textContent = '✎ Captions');
       }
       if (a === 'share' && m.file) navigator.share({ files: [m.file] }).catch(() => {});   // phone share sheet: Save Video, TikTok…
@@ -456,6 +477,7 @@ function stale(m) {
   m.li.querySelector('.msg').textContent = 'Changed since the last export. Export again.';
 }
 for (const id of ['layout', 'focus', 'caps', 'hl', 'cpos', 'lang']) $('#' + id).addEventListener('input', () => { moments.forEach(stale); drawPreview(); });
+$('#layout').addEventListener('input', () => refreshFraming(sel));
 
 // edited caption text -> caption words. Words left untouched keep their timing; a run of changed words shares the time
 // of the words it replaces (text typed where nothing was said gets the gap before the next kept word).
@@ -478,6 +500,34 @@ function retime(orig, text) {
   return out;
 }
 
+// Edited intervals use absolute source time, so shifting back can restore corrections and deletions.
+function rememberCaptionEdit(previous, start, end, words) {
+  const keep = previous.flatMap(edit => {
+    if (edit.end <= start || edit.start >= end) return [edit];
+    const parts = [];
+    if (edit.start < start) parts.push({ ...edit, end: start });
+    if (edit.end > end) parts.push({ ...edit, start: end });
+    return parts;
+  });
+  keep.push({ start, end, words: words.map(w => ({ ...w, s: w.s + start, e: w.e + start })) });
+  return keep;
+}
+
+function captionsForWindow(fresh, edits, start, end) {
+  if (!edits.length) return fresh;
+  const midpoint = w => (w.s + w.e) / 2;
+  const relevant = edits.filter(e => e.end > start && e.start < end);
+  const next = fresh.map(w => ({ ...w, s: w.s + start, e: w.e + start }))
+    .filter(w => !relevant.some(e => midpoint(w) >= e.start && midpoint(w) < e.end));
+  for (const edit of relevant) for (const w of edit.words) {
+    const mid = midpoint(w);
+    if (mid >= edit.start && mid < edit.end) next.push(w);
+  }
+  return next.filter(w => w.e > start && w.s < end)
+    .sort((a, b) => a.s - b.s)
+    .map(w => ({ ...w, s: Math.max(0, w.s - start), e: Math.min(end, w.e) - start }));
+}
+
 // carry hook texts over when clips are re-detected (new length, count or mode):
 // each new clip takes the hook of the old clip it overlaps most
 function keepHooks(olds, news) {
@@ -496,6 +546,7 @@ function select(m) {
   document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === m.li));
   $('#pvcap').textContent = `Export preview · clip #${moments.indexOf(m) + 1}`;
   drawPreview(); drawMusic();   // the song window follows the length of the selected clip
+  refreshFraming(m);
 }
 
 function preview(m) {
@@ -525,16 +576,21 @@ function asr() {
 }
 
 async function transcribe(m) {
+  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
   const t = await asr();
-  status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
-  return wordsOf(t, pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)));
+  return wordsOf(t, audio);
 }
 
 // a clip's caption words; one transcription at most, shared by the preview and the export
 function ensureWords(m) {
   if (m.words) return Promise.resolve(m.words);
   if (!m.wordsP) crumb('captions');
-  const p = m.wordsP ??= transcribe(m).then(w => { if (m.wordsP === p) m.words = w; return w; }, e => { if (m.wordsP === p) m.wordsP = null; throw e; })
+  const start = m.start, end = m.end, source = gen;
+  const p = m.wordsP ??= transcribe({ start, end }).then(w => {
+    if (m.wordsP !== p || source !== gen) return null;
+    m.words = captionsForWindow(w, m.captionEdits || [], start, end);
+    return m.words;
+  }, e => { if (m.wordsP === p) m.wordsP = null; throw e; })
     .finally(() => uncrumb('captions'));
   return p;
 }
@@ -753,6 +809,118 @@ function cover(c, v, w, h, focus = 0.5) {
   c.drawImage(v, (vw - sw) * focus, (vh - sh) / 2, sw, sh, 0, 0, w, h);
 }
 
+// Tracking points are computed once for each clip, then reused by preview and export.
+function faceFocus(center, width, height, targetW, targetH) {
+  const cropped = Math.min(width, height * targetW / targetH), movable = width - cropped;
+  return movable > 0 ? Math.max(0, Math.min(1, (center - cropped / 2) / movable)) : 0.5;
+}
+
+function focusAt(points, time, fallback) {
+  if (!points?.length || time < 0) return fallback;
+  const i = points.findIndex(p => p.t >= time);
+  const a = i > 0 ? points[i - 1] : points[i < 0 ? points.length - 1 : 0];
+  const b = i < 0 ? a : points[i];
+  const distance = Math.min(Math.abs(time - a.t), Math.abs(time - b.t));
+  const weight = Math.max(0, 1 - Math.max(0, distance - 0.85) / 1.15);
+  const ratio = a !== b ? (time - a.t) / (b.t - a.t) : 0;
+  return fallback + (a.x + (b.x - a.x) * ratio - fallback) * weight;
+}
+
+async function videoAt(v, time) {
+  if (Math.abs(v.currentTime - time) < 0.0001 && v.readyState >= 2 && !v.seeking) return;
+  await mediaReady(v, 'seeked', () => { v.currentTime = time; });
+}
+
+function mediaReady(v, event, start = () => {}) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer); v.removeEventListener(event, done); v.removeEventListener('error', fail);
+    };
+    const done = () => { cleanup(); resolve(); };
+    const fail = () => { cleanup(); reject(new Error('Could not read the requested video frame.')); };
+    const timer = setTimeout(fail, 8000);
+    v.addEventListener(event, done); v.addEventListener('error', fail);
+    try { start(); } catch (e) { cleanup(); reject(e); }
+  });
+}
+
+let faceDetectorPromise, faceQueue = Promise.resolve();
+function faceDetector() {
+  if (faceDetectorPromise) return faceDetectorPromise;
+  faceDetectorPromise = (async () => {
+    // Pinned, official MediaPipe assets. Only the model/runtime are downloaded; frames stay local.
+    const root = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+    const { FaceDetector, FilesetResolver } = await import(root + '/vision_bundle.mjs');
+    const files = await FilesetResolver.forVisionTasks(root + '/wasm');
+    return FaceDetector.createFromOptions(files, {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite', delegate: 'CPU' },
+      runningMode: 'IMAGE', minDetectionConfidence: 0.55
+    });
+  })().catch(err => { faceDetectorPromise = null; throw err; });
+  return faceDetectorPromise;
+}
+
+function framingFor(m) {
+  const start = m.start, end = m.end, url = player.src;
+  const key = url + '|' + start + '|' + end;
+  if (m.framing?.key === key) return m.framing;
+  const state = m.framing = { key, points: [], status: 'working' };
+  const valid = () => player.src === url && m.framing === state &&
+    m.start === start && m.end === end && $('#layout').value === 'face' && (sel === m || busy);
+  state.promise = faceQueue.then(async () => {
+    if (!valid()) { state.status = 'cancelled'; return; }
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
+    try {
+      const detector = await Promise.race([
+        faceDetector(), new Promise((_, reject) => setTimeout(() => reject(new Error('Face model timed out.')), 15000))
+      ]);
+      if (!valid()) { state.status = 'cancelled'; return; }
+      await mediaReady(v, 'loadeddata', () => { v.src = url; v.load(); });
+      const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+      const scale = Math.min(1, 384 / Math.max(v.videoWidth, v.videoHeight));
+      cv.width = Math.max(1, Math.round(v.videoWidth * scale)); cv.height = Math.max(1, Math.round(v.videoHeight * scale));
+      let previous, points = [];
+      const steps = Math.max(1, Math.min(48, Math.ceil((end - start) * 2)));
+      for (let i = 0; i < steps; i++) {
+        if (!valid()) { state.status = 'cancelled'; return; }
+        const at = start + (end - start) * (i + 0.5) / steps;
+        await videoAt(v, Math.min(at, Math.max(0, v.duration - 0.03)));
+        ctx.drawImage(v, 0, 0, cv.width, cv.height);
+        const faces = detector.detect(cv).detections.map(d => d.boundingBox).filter(Boolean);
+        const center = b => b.originX + b.width / 2;
+        const score = b => b.width * b.height / (1 + (previous === undefined ? 0 : 6 * Math.abs(center(b) - previous) / cv.width));
+        const face = faces.sort((a, b) => score(b) - score(a))[0];
+        if (!face) continue;
+        previous = center(face);
+        const wanted = faceFocus(previous, cv.width, cv.height, W, H);
+        points.push({ t: at - start, x: points.length ? 0.55 * wanted + 0.45 * points.at(-1).x : wanted });
+        if (i % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      state.points = points; state.status = points.length ? 'ready' : 'empty';
+    } catch (e) {
+      console.warn('Local face tracking unavailable', e); state.status = 'failed';
+    } finally { v.removeAttribute('src'); v.load(); }
+  });
+  faceQueue = state.promise.catch(() => {});
+  return state;
+}
+
+function refreshFraming(m) {
+  const el = $('#framingStatus'), active = m && $('#layout').value === 'face';
+  el.hidden = !active;
+  if (!active) return;
+  if (m.framing?.status === 'cancelled') m.framing = null;
+  const state = framingFor(m);
+  el.textContent = 'Finding faces on this device…';
+  state.promise.then(() => {
+    if (sel !== m || m.framing !== state || $('#layout').value !== 'face') return;
+    if (state.status === 'cancelled') { m.framing = null; return; }
+    el.textContent = state.status === 'ready' ? 'Face framing ready · use Fill (crop) to override.'
+      : state.status === 'empty' ? 'No face found. Using manual crop focus.' : 'Face tracking unavailable. Using manual crop focus.';
+    drawPreview();
+  });
+}
+
 function wrap(c, text, maxW) {
   const lines = []; let line = '';
   for (const w of text.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
@@ -764,7 +932,11 @@ const RTL = new Set(['ar', 'he', 'fa', 'ur', 'ps', 'sd', 'yi']);
 // one 1080x1920 frame of clip m at clip time t, from video v onto context c (the export canvas or the scaled preview)
 function draw(c, v, m, caps, t) {
   const vw = v.videoWidth, vh = v.videoHeight;
-  if ($('#layout').value === 'crop') cover(c, v, W, H, $('#focus').value / 100);
+  const layout = $('#layout').value, manual = $('#focus').value / 100;
+  if (layout === 'crop' || layout === 'face') {
+    const focus = layout === 'face' ? focusAt(m.framing?.points, t, manual) : manual;
+    cover(c, v, W, H, focus);
+  }
   else {
     bx.filter = 'blur(3px)'; cover(bx, v, bg.width, bg.height); c.imageSmoothingQuality = 'high';
     c.drawImage(bg, -40, -40, W + 80, H + 80); c.fillStyle = '#0006'; c.fillRect(0, 0, W, H);
@@ -807,7 +979,27 @@ function drawPreview() {
   const inClip = sel && t >= 0 && player.currentTime <= sel.end;
   draw(pc, player, sel || { hook: '' }, inClip && $('#caps').value === '1' && sel.words ? groups(sel.words) : null, t);
 }
-(function loop() { drawPreview(); player.requestVideoFrameCallback(loop); })();   // fires on every new frame: playback and seeks
+// Safari versions without a video-frame callback still preview through RAF and seeked.
+function nextVideoFrame(v, fn) {
+  if (typeof v.requestVideoFrameCallback === 'function') {
+    const id = v.requestVideoFrameCallback(fn);
+    return () => v.cancelVideoFrameCallback?.(id);
+  }
+  const id = requestAnimationFrame(now => fn(now, { mediaTime: v.currentTime }));
+  return () => cancelAnimationFrame(id);
+}
+function startPreviewFrames() {
+  if (typeof player.requestVideoFrameCallback === 'function') {
+    const loop = () => { drawPreview(); nextVideoFrame(player, loop); };
+    nextVideoFrame(player, loop);
+  } else {
+    const loop = () => { drawPreview(); if (!player.paused && !player.ended) requestAnimationFrame(loop); };
+    player.addEventListener('play', loop);
+    player.addEventListener('seeked', drawPreview);
+    player.addEventListener('loadeddata', drawPreview);
+  }
+}
+startPreviewFrames();
 
 let audioDest;
 // background music: the user's own file, mixed into the export only (never uploaded), looped, ducked under speech
@@ -937,7 +1129,7 @@ async function measureLag() {
   if (beep < 0 || flash < 0) throw new Error('markers not found');
   return flash - beep;   // > 0: the picture is recorded late
 }
-const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
 
 // Where a finished clip goes. Desktop Chrome/Edge can ask for a file or a folder; elsewhere the browser downloads it,
 // and phones get a Save / Share button (the share sheet saves to Photos or sends to an app).
@@ -950,17 +1142,24 @@ const askWhere = () => canPick && $('#dest').value === 'ask';
 
 async function exportClip(m, li, dir) {
   if (busy) return;
+  if (!MIME || typeof rc.captureStream !== 'function') {
+    li.querySelector('.msg').textContent = 'This browser cannot export video. Try an updated Safari or Chrome.';
+    return;
+  }
   if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a'), sh = li.querySelector('[data-a=share]');
   const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${EXT}`;
   busy = true; dl.hidden = sh.hidden = true; bar.hidden = false; bar.value = 0;
+  const renderControls = ['layout', 'focus', 'caps', 'capsOn', 'hl', 'cpos', 'lang', 'music', 'musicVol', 'duck'].map(id => $('#' + id));
+  const oldDisabled = renderControls.map(el => el.disabled);
+  renderControls.forEach(el => el.disabled = true);
   li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = true);
   // phones only allow sound and unmuted playback that start from the tap itself: start both now, before any waiting
   const audio = audioTrack(); player.pause();
   const primed = rv.play().catch(() => {});
   const music = hasMusic(), musicAt = Math.max(0, +$('#musicAt').value || 0);
   const mPrimed = music ? musicEl.play().catch(() => {}) : null;   // same rule as the video: unlocked by the tap itself
-  let hold, go, seen, tick, handle = null;
+  let hold, go, seen, tick, recorder, cancelFrame, handle = null;
   const RENDERING = 'Rendering (real time, keep this tab open)…';
   try {
     // the save dialog must also open from the click itself, so the place is chosen first and the file written at the end
@@ -971,6 +1170,13 @@ async function exportClip(m, li, dir) {
     }
     await primed; rv.pause();
     if (music) { await mPrimed; musicEl.pause(); }
+    if ($('#layout').value === 'face') {
+      msg.textContent = 'Preparing face framing on this device…';
+      if (m.framing?.status === 'cancelled') m.framing = null;
+      let framing = framingFor(m);
+      await framing.promise;
+      if (framing.status === 'cancelled') { m.framing = null; framing = framingFor(m); await framing.promise; }
+    }
     let caps = null;
     if ($('#caps').value === '1') {
       msg.textContent = 'Writing captions…';
@@ -990,9 +1196,9 @@ async function exportClip(m, li, dir) {
       if (lagFix()) status(`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);   // lagFix() is 0 when lag is null
     }
     msg.textContent = RENDERING; crumb('render');
-    rv.currentTime = m.start; await once(rv, 'seeked');
+    await videoAt(rv, m.start);
     const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audio]);
-    const rec = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: SMALL ? 4e6 : 8e6 }), chunks = [];
+    const rec = recorder = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: SMALL ? 4e6 : 8e6 }), chunks = [];
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = once(rec, 'stop');
     // if the video stalls to buffer, stop recording until it plays again: no frozen picture or silent gap in the clip
@@ -1011,14 +1217,14 @@ async function exportClip(m, li, dir) {
       const step = (now, meta) => {
         const t = (meta?.mediaTime ?? rv.currentTime) - m.start;   // the time of the frame actually shown, so captions match the picture
         draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start); setMusic(t, m.end - m.start);
-        if (t >= m.end - m.start) res(); else rv.requestVideoFrameCallback(step);
+        if (t >= m.end - m.start) res(); else cancelFrame = nextVideoFrame(rv, step);
       };
-      rv.requestVideoFrameCallback(step);
+      cancelFrame = nextVideoFrame(rv, step);
       // second way to notice the end, in case frame callbacks stop coming
       tick = () => { if (rv.currentTime >= m.end) res(); };
       rv.addEventListener('timeupdate', tick);
     })]);
-    rv.pause();
+    cancelFrame?.(); rv.pause();
     if (lagFix()) await new Promise(r => setTimeout(r, lagFix() * 1000));   // let the delayed end of the sound through
     if (rec.state !== 'inactive') rec.stop();
     await stopped;
@@ -1038,6 +1244,9 @@ async function exportClip(m, li, dir) {
   } catch (e) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
   } finally {
+    cancelFrame?.(); rv.pause();
+    if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
+    renderControls.forEach((el, i) => el.disabled = oldDisabled[i]);
     if (handle) (dir ? dir.removeEntry(name) : handle.remove?.())?.catch(() => {});   // export failed: don't leave the empty file behind
     musicEl.pause(); if (audioDest) audioDest.musicGain.gain.value = 0;   // no music left playing into the next export
     uncrumb('render'); rv.removeEventListener('waiting', hold); rv.removeEventListener('playing', go);
