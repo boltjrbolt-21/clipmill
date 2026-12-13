@@ -183,6 +183,72 @@ const editedAgain = editTools.rememberCaptionEdit(edit, 13, 23, [w('New correcti
 assert.deepEqual(editTools.captionsForWindow([], editedAgain, 10, 20).map(x => x.w), ['New correction']);
 console.log('Caption edit persistence checks passed.');
 
+// ---- A ◀/▶ shift transcribes only the new edge; a newer shift drops the calls still queued ----
+// seen in review: every 3 s shift of an edited clip re-transcribed the whole clip (about 22 s each with WebGPU), and the
+// transcriptions of older clicks kept their place in the model's queue ahead of the one that mattered
+{
+const speech = Array.from({ length: 300 }, (_, i) => ({ w: `mot${i}`, s: i * 0.5, e: i * 0.5 + 0.4 }));
+const spoken = (s, e) => speech.filter(x => (x.s + x.e) / 2 >= s && (x.s + x.e) / 2 < e);
+let asked = [], jitter = -0.06, lang = 'fr';
+const heardTools = new Function('transcribe', '$', fn('joinHeard') + fn('within') + 'const CTX = 3;\nasync ' + fn('hear') +
+  'return { hear, joinHeard, within };')(async ({ start, end }) => {   // a fake Whisper whose timings vary between runs
+  asked.push([start, end]);
+  return spoken(start, end).map(x => ({ w: x.w, s: x.s - start + jitter, e: x.e - start + jitter }));
+}, () => ({ value: lang }));
+const yes = () => true, texts = (h, s, e) => heardTools.within(h.words, s, e).map(x => x.w);
+const shiftTo = async (h, s, e) => { asked = []; return heardTools.hear(h, s, e, yes); };
+let heard = await shiftTo(null, 34, 69);
+assert.deepEqual(asked, [[34, 69]]);
+jitter = 0.06;   // the new edge times words the other way: the word on the seam has one timing each side of the middle
+heard = await shiftTo(heard, 31, 66);
+assert.deepEqual(asked, [[31, 37]], 'shifting back 3 s transcribes those 3 s and 3 s it knows, not the whole clip');
+assert.deepEqual(texts(heard, 31, 66), spoken(31, 66).map(x => x.w), 'every word once, in order, across the seam');
+// still the other way from the first run, which heard 66-69 s
+heard = await shiftTo(heard, 37, 72);
+assert.deepEqual(asked, [[66, 72]], 'shifting forward past what was heard transcribes only the new end');
+assert.deepEqual(texts(heard, 37, 72), spoken(37, 72).map(x => x.w));
+heard = await shiftTo(heard, 34, 69);
+assert.deepEqual(asked, [], 'a window already heard is not transcribed again');
+lang = 'en'; await shiftTo(heard, 34, 69); lang = 'fr';
+assert.deepEqual(asked, [[34, 69]], 'another language is heard again');
+await shiftTo(heard, 150, 185);
+assert.deepEqual(asked, [[150, 185]], 'a window that shares nothing is transcribed whole');
+// a fix and a deletion keep their source time on the shifted clip; the new edge shows up
+heard = await shiftTo(null, 34, 69);
+const fixed = heardTools.within(heard.words, 34, 69).flatMap(x => x.w === 'mot80' ? [{ ...x, w: 'ZORGLUB' }] : x.w === 'mot90' ? [] : [x]);
+const edits = editTools.rememberCaptionEdit([], 34, 69, fixed);
+heard = await shiftTo(heard, 37, 72);
+const shown = editTools.captionsForWindow(heardTools.within(heard.words, 37, 72), edits, 37, 72);
+assert.ok(Math.abs(shown.find(x => x.w === 'ZORGLUB').s + 37 - 40) < 0.1, 'the fix stays where it was said');
+assert.ok(!shown.some(x => x.w === 'mot90' || x.w === 'mot80'), 'the deleted and the replaced word stay gone');
+assert.deepEqual(shown.map(x => x.w), spoken(37, 72).map(x => x.w).filter(w => w !== 'mot90').map(w => w === 'mot80' ? 'ZORGLUB' : w));
+// the model's queue: a call whose clip moved again before its turn never runs
+const queue = new Function('let asrLock = Promise.resolve(); const alive = () => {}; const $ = () => ({ value: "fr" }); const ran = [];' +
+  'const asrNow = async (t, audio) => { ran.push(audio); await new Promise(r => setTimeout(r, 5)); return [audio]; };' + fn('asrRaw') + 'return { asrRaw, ran };')();
+let click = 1;
+const running = queue.asrRaw(null, 'a', 'word', 'fr', () => click === 1);
+const outdated = queue.asrRaw(null, 'b', 'word', 'fr', () => click === 1);
+const latest = queue.asrRaw(null, 'c', 'word', 'fr', () => click === 2);
+await new Promise(r => setTimeout(r, 1));   // 'a' is running
+click = 2;   // the clip moved again while 'b' waited its turn
+assert.deepEqual(await running, ['a'], 'a call already running finishes');
+await assert.rejects(outdated, /superseded/);
+assert.deepEqual(await latest, ['c']);
+assert.deepEqual(queue.ran, ['a', 'c'], 'the outdated call never ran');
+// a shift (wordsP reset) makes the clip's running job unwanted, so its queued calls are dropped and its words ignored
+let wantedNow, finish;
+const ensureWords = new Function('hear', 'captionsForWindow', 'within', 'let gen = 0; const crumb = () => {}, uncrumb = () => {};' +
+  fn('ensureWords') + 'return ensureWords;')((h, s, e, wanted) => { wantedNow = wanted; return new Promise(r => finish = r); }, (w) => w, (w) => w);
+const clip = { start: 10, end: 45 }, job = ensureWords(clip);
+assert.equal(ensureWords(clip), job, 'one job per window');
+assert.ok(wantedNow());
+clip.words = clip.wordsP = null;   // what a ◀/▶ click does
+assert.ok(!wantedNow(), 'the old window is no longer wanted');
+finish({ words: ['late'] });
+assert.equal(await job, null); assert.equal(clip.words, null, 'late words of the old window are not shown');
+console.log('Shift transcription checks passed.');
+}
+
 // ---- Face framing uses the same normalized target for preview and export ----
 const framingTools = new Function(fn('faceFocus') + fn('focusAt') + 'return { faceFocus, focusAt };')();
 assert.equal(framingTools.faceFocus(960, 1920, 1080, 1080, 1920), 0.5);

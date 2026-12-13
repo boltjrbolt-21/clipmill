@@ -621,24 +621,60 @@ function asr() {
   return asrP;
 }
 
-async function transcribe(m) {
+async function transcribe(m, wanted) {
   const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)), language = $('#lang').value;
   const t = await asr();
-  return wordsOf(t, audio, language);
+  return wordsOf(t, audio, language, wanted);
 }
 
 // a clip's caption words; one transcription at most, shared by the preview and the export
 function ensureWords(m) {
   if (m.words) return Promise.resolve(m.words);
-  if (!m.wordsP) crumb('captions');
+  if (m.wordsP) return m.wordsP;
+  crumb('captions');
   const start = m.start, end = m.end, source = gen;
-  const p = m.wordsP ??= transcribe({ start, end }).then(w => {
-    if (m.wordsP !== p || source !== gen) return null;
-    m.words = captionsForWindow(w, m.captionEdits || [], start, end);
+  let p; const wanted = () => m.wordsP === p && source === gen;   // a newer shift or file drops this job's queued calls
+  p = m.wordsP = hear(m.heard, start, end, wanted).then(heard => {
+    if (!wanted()) return null;
+    m.heard = heard;
+    m.words = captionsForWindow(within(heard.words, start, end), m.captionEdits || [], start, end);
     return m.words;
   }, e => { if (m.wordsP === p) m.wordsP = null; throw e; })
     .finally(() => uncrumb('captions'));
   return p;
+}
+
+// Words heard over [start, end), in source time. What the clip already heard is kept, so a ◀ 3 s / 3 s ▶ shift only
+// transcribes the new edge (plus CTX s it knows, to cut the seam cleanly) instead of the whole clip again.
+const CTX = 3;   // like the overlap between word blocks
+async function hear(heard, start, end, wanted) {
+  const lang = $('#lang').value;
+  const part = async (s, e) => ({ lang, s, e, words: (await transcribe({ start: s, end: e }, wanted)).map(w => ({ ...w, s: w.s + s, e: w.e + s })) });
+  if (!heard || heard.lang !== lang || heard.e <= start || heard.s >= end) return part(start, end);
+  if (start < heard.s - 0.1) heard = joinHeard(await part(start, heard.s + CTX), heard);
+  if (end > heard.e + 0.1) heard = joinHeard(heard, await part(heard.e - CTX, end));
+  return heard;
+}
+
+// two overlapping stretches of heard words (x first) -> one. The seam is a word both heard, near the middle of the
+// overlap: x is kept up to it and y after it, so a word whose two timings straddle a cut is neither lost nor doubled.
+function joinHeard(x, y) {
+  const key = w => w.w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), mid = w => (w.s + w.e) / 2, centre = (y.s + x.e) / 2;
+  let a = null, b = null;
+  for (const p of x.words) {
+    if (!key(p) || mid(p) < y.s + 0.5 || mid(p) > x.e - 0.5) continue;   // not at an edge, where a word can be cut off
+    const q = y.words.find(o => key(o) === key(p) && Math.abs(o.s - p.s) < 0.5);
+    if (q && (!a || Math.abs(mid(p) - centre) < Math.abs(mid(a) - centre))) { a = p; b = q; }
+  }
+  const words = a ? [...x.words.filter(w => w.s <= a.s), ...y.words.filter(w => w.s > b.s)]
+    : [...x.words.filter(w => mid(w) < centre), ...y.words.filter(w => mid(w) >= centre)];   // nothing in common: silence
+  return { ...x, e: Math.max(x.e, y.e), words };
+}
+
+// heard words whose middle falls in [start, end), relative to start
+function within(words, start, end) {
+  return words.filter(w => (w.s + w.e) / 2 >= start && (w.s + w.e) / 2 < end)
+    .map(w => ({ ...w, s: Math.max(0, w.s - start), e: Math.min(end, w.e) - start }));
 }
 
 // Exact word times for an audio stretch of any length.
@@ -646,12 +682,13 @@ function ensureWords(m) {
 // whole sentences (measured: 7 words out of 80 on one 30 s news block). Its sentence mode never skips but only times
 // whole sentences. So both run; every sentence where the word pass came back short is redone on its own (short audio
 // does not skip), and if that still fails its words are spread evenly over the sentence.
-async function wordsOf(t, audio, language) {
-  let words = await blockwise(audio, 20, 3, a => asrRaw(t, a, 'word', language));
-  const segs = await blockwise(audio, BLOCK, OVERLAP, a => asrRaw(t, a, 'seg', language), mergeSentenceBlocks);
+async function wordsOf(t, audio, language, wanted) {
+  const ask = (a, mode) => asrRaw(t, a, mode, language, wanted);
+  let words = await blockwise(audio, 20, 3, a => ask(a, 'word'));
+  const segs = await blockwise(audio, BLOCK, OVERLAP, a => ask(a, 'seg'), mergeSentenceBlocks);
   for (const g of runs(missing(segs, words))) {
     const s0 = Math.max(0, g.s - 0.3), e0 = Math.min(audio.length / SR, g.e + 0.3);
-    const again = (await asrRaw(t, audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word', language)).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
+    const again = (await ask(audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
     words = patchWords(words, g, again);
   }
   return words;
@@ -704,10 +741,12 @@ function spread(segs) {
   });
 }
 
-// the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap)
+// the model runs one transcription at a time: queue the calls (preview, export and Podcast analysis can overlap).
+// A call nobody wants any more by its turn (the clip moved again) is dropped without running.
 let asrLock = Promise.resolve();
-function asrRaw(t, audio, mode, language = $('#lang').value) {
-  const run = asrLock.then(() => asrNow(t, audio, mode, language)).then(r => { alive(); return r; });
+function asrRaw(t, audio, mode, language = $('#lang').value, wanted = () => true) {
+  const run = asrLock.then(() => { if (!wanted()) throw new Error('superseded'); return asrNow(t, audio, mode, language); })
+    .then(r => { alive(); return r; });
   asrLock = run.catch(() => {});
   return run;
 }
