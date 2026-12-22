@@ -27,8 +27,10 @@ addEventListener('appinstalled', () => document.getElementById('installBtn')?.re
 // Google Play app (TWA, launched on ?source=twa): Google forbids pointing to another payment system for digital goods,
 // so prices and buy buttons are hidden; buyers from the website still unlock Pro by pasting their licence key.
 // sessionStorage, not localStorage: the TWA shares storage with Chrome, the website must keep its buy buttons.
-if (new URLSearchParams(location.search).get('source') === 'twa' || document.referrer.startsWith('android-app://')) sessionStorage.cm_store = 'play';
-if (sessionStorage.cm_store === 'play') {
+// Only ClipMill's own app: visitors sent by the Google or Facebook apps (android-app:// too) must see the prices.
+let inPlay = new URLSearchParams(location.search).get('source') === 'twa' || document.referrer.startsWith('android-app://io.github.boltjrbolt21.clipmill');
+try { if (inPlay) sessionStorage.cm_store = 'play'; else inPlay = sessionStorage.cm_store === 'play'; } catch {}   // storage blocked
+if (inPlay) {
   const st = document.createElement('style');
   st.textContent = '.buy,#pricing,a[href="#pricing"]{display:none!important}';
   document.head.append(st);

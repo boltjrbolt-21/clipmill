@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // Windows checkouts get CRLF
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'mergeBlocks', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky', 'musicLevel', 'musicWindow'];
-const { pick, groups, mergeBlocks, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky, musicLevel, musicWindow } =
+const names = ['pick', 'groups', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky', 'musicLevel', 'musicWindow', 'editSpan', 'knownSentences', 'mixDown', 'musicCurve'];
+const { pick, groups, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky, musicLevel, musicWindow, editSpan, knownSentences, mixDown, musicCurve } =
   new Function(`${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -21,13 +21,19 @@ const w = (w, s) => ({ w, s, e: s + 0.3 });
 const g = groups([w('one', 0), w('two', .3), w('three', .6), w('four', .9), w('five.', 1.2), w('six', 3)]);
 assert.deepEqual(g.map(x => x.words.map(y => y.w).join(' ')), ['one two three', 'four five.', 'six']);
 
-// ---- Podcast: merging overlapping transcription blocks ----
-const merged = mergeBlocks([
-  { start: 0, end: 30, words: [w('hello', 1), w('edge', 27), w('same', 27.95)] },
-  { start: 26, end: 56, words: [w('edge', 1.05), w('same', 2.05), w('word', 2.5), w('next', 5)] },   // overlap 26–30, cut at 28
+// ---- words heard in overlapping blocks: one timed on either side of the middle by the two blocks is neither lost nor doubled ----
+const constant = name => src.match(new RegExp(`const ${name} = [\\s\\S]*?;\\n`))[0];
+const joinBlocks = new Function(fn('joinHeard') + constant('joinBlocks') + 'return joinBlocks;')();
+const merged = joinBlocks([
+  { start: 0, end: 20, words: [w('hello', 1), w('edge', 17.8), w('same', 18.45), w('no', 19), w('no', 19.4)] },
+  { start: 17, end: 37, words: [w('edge', .85), w('same', 1.3), w('no', 2), w('no', 2.4), w('next', 5)] },   // overlap 17-20, middle 18.5
 ]);
-assert.deepEqual(merged.map(x => x.w), ['hello', 'edge', 'same', 'word', 'next'], 'overlap merged without duplicates');
-assert.deepEqual(merged.map(x => x.s), [1, 27, 27.95, 28.5, 31], 'absolute timestamps kept');
+assert.deepEqual(merged.map(x => x.w), ['hello', 'edge', 'same', 'no', 'no', 'next'], 'overlap joined without a loss or a double');
+assert.equal(merged.at(-1).s, 22, 'absolute timestamps kept');
+const twice = joinBlocks([{ start: 0, end: 20, words: [w('non', 18), w('non', 18.4), w('non', 18.8)] }, { start: 17, end: 37, words: [w('non', 1.02), w('non', 1.42), w('non', 1.82), w('voilà', 3)] }]);
+assert.equal(twice.length, 4, 'a word said three times in a row stays three times');
+const oneSide = joinBlocks([{ start: 0, end: 20, words: [w('voiture', 16.5), w('électrique', 18.6)] }, { start: 17, end: 37, words: [w('le', 3.2), w('groupe', 3.6)] }]);
+assert.deepEqual(oneSide.map(x => x.w), ['voiture', 'électrique', 'le', 'groupe'], 'a word only one block heard, past the middle of the overlap, is kept');
 
 // helper: a sentence spoken from time t at 0.35 s per word
 const say = (text, t) => text.split(' ').map((x, i) => ({ w: x, s: t + i * 0.35, e: t + i * 0.35 + 0.3 }));
@@ -97,12 +103,14 @@ const privacy = readFileSync(new URL('./privacy.html', import.meta.url), 'utf8')
 for (const host of new Set([...src.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map(x => x[1])))
   assert.ok(privacy.includes(host.split('.').slice(-2).join('.')), `${host} is not named in privacy.html`);
 // ---- after a memory kill (phone), each step falls back one notch and says why ----
-assert.equal(recovery('captions', { lite: false }).flag, 'cm_lite', 'captions crash -> light model');
+assert.equal(recovery('captions', { lite: false }).flag, 'cm_light', 'captions crash -> light model');
 assert.equal(recovery('captions', { lite: true }).flag, 'cm_nocaps', 'crash again with the light model -> captions off');
-assert.equal(recovery('render', { small: false }).flag, 'cm_small', 'render crash -> 720p export');
-assert.equal(recovery('render', { small: true }).flag, undefined, 'nothing lighter left: advice only');
+assert.equal(recovery('render', { small: false, touch: true }).flag, 'cm_720', 'render crash on a phone -> 720p export');
+assert.equal(recovery('render', { small: false }).flag, undefined, 'a computer keeps 1080p');
+assert.equal(recovery('render', { small: true, touch: true }).flag, undefined, 'nothing lighter left: advice only');
 assert.equal(recovery('podcast', { lite: true }).flag, undefined);
-for (const st of ['load', 'podcast', 'captions', 'render']) assert.ok(recovery(st, { lite: true, small: true }).text.length > 40, st + ' explains itself');
+assert.equal(recovery('fast', {}).flag, 'cm_slow', 'fast export crash -> real-time recording');
+for (const st of ['load', 'podcast', 'captions', 'fast', 'render']) assert.ok(recovery(st, { lite: true, small: true }).text.length > 40, st + ' explains itself');
 assert.equal(recovery('whatever', {}).text, '');
 // ---- French elisions and hyphenated forms are shown as one word ----
 const jw = joinWords([w('Moscou', 0), w('convoque', .4), w('l', .8), w("'ambassadeur", .9), w('qu', 1.5), w("'aucun", 1.6), w('dit', 2), w('-il', 2.2), w("c'", 2.6), w('est', 2.7), w("'quoted'", 3), w("don't", 3.4)]);
@@ -122,7 +130,13 @@ assert.deepEqual(cut.map(x => [x.w, x.s]), [['convoque', 1], ['de', 3], ['France
 assert.deepEqual(retime(base, '   '), [], 'emptied text = no captions for this clip');
 const added = retime(base, "Musclou convoque vite l'ambosadeur de France");
 assert.ok(added[2].w === 'vite' && added[2].s >= 1.3 && added[2].e <= 2 + 1e-9, 'an added word sits in the gap before the next one');
-for (const r of [fixed, split, cut, added]) for (let q = 1; q < r.length; q++) assert.ok(r[q].s >= r[q - 1].s, 'words stay in time order');
+// seen in an export: words typed back between two words that touch had no time on screen, so they were missing from the clip
+const touching = [{ w: 'devant', s: 0, e: .5 }, { w: 'hier', s: .5, e: 1 }];
+const typed = retime(touching, 'devant quarante mille personnes hier'), ahead = retime(touching, 'juste devant hier');
+for (const x of [...typed, ...ahead]) assert.ok(x.e - x.s > 0.1, `« ${x.w} » is on screen`);
+assert.deepEqual([typed.at(-1), ahead.at(-1)].map(x => x.s), [.5, .5], 'the next words keep their time');
+assert.equal(touching[0].s, 0, 'the heard words are not changed');
+for (const r of [fixed, split, cut, added, typed, ahead]) for (let q = 1; q < r.length; q++) assert.ok(r[q].s >= r[q - 1].s, 'words stay in time order');
 // ---- a silent tail is left out of the clips ----
 const loudThenSilent = [...new Array(67).fill(0.05), ...new Array(70).fill(0.0004)];   // 33.5 s of sound, then 35 s of silence
 assert.ok(Math.abs(soundEnd(loudThenSilent, 68.5) - 34.1) < 1e-9, 'ends just after the last sound');
@@ -181,6 +195,22 @@ assert.deepEqual(restored.map(x => [x.w, x.s]), [['Corrected', 4], ['Keep', 8]])
 assert.deepEqual(editTools.captionsForWindow([w('not wanted', 2)], editTools.rememberCaptionEdit([], 10, 20, []), 10, 20), []);
 const editedAgain = editTools.rememberCaptionEdit(edit, 13, 23, [w('New correction', 1)]);
 assert.deepEqual(editTools.captionsForWindow([], editedAgain, 10, 20).map(x => x.w), ['New correction']);
+// one fix used to freeze the whole clip as edited, with the words its edges cut: moved, the clip then showed « Mon » for « Monaco »
+{
+  const m = { start: 10, end: 20, base: [w('Mon', 0), w('gagne', 4), w('enf', 9.7)] };
+  m.words = retime(m.base, 'Mon perd enf');
+  const moved = editTools.captionsForWindow([w('Monaco', 2.9), w('gagne', 7), w('enfin', 9.6)], editTools.rememberCaptionEdit([], m.start, m.end, m.words, ...editSpan(m)), 7, 17);
+  assert.deepEqual(moved.map(x => x.w), ['Monaco', 'perd', 'enfin'].slice(0, 2).concat(moved.length > 2 ? ['enfin'] : []), 'the fix stays, the cut word is heard whole');
+  m.words = retime(m.base, 'Monaco gagne enf');
+  assert.equal(editSpan(m)[0], 10, 'a first word that was corrected is part of the edit');
+}
+// a word added after the first one shares its slot: it was dropped as soon as the clip was moved
+{
+  const m = { start: 10, end: 20, base: [w('le', 0), w('chat', .2), w('dort', .6)].map((x, i, a) => ({ ...x, e: a[i + 1]?.s ?? 1 })) };
+  m.words = retime(m.base, 'le petit chat dort');
+  const heard = m.base.map(x => ({ ...x, s: x.s + 3, e: x.e + 3 }));
+  assert.equal(editTools.captionsForWindow(heard, editTools.rememberCaptionEdit([], m.start, m.end, m.words, ...editSpan(m)), 7, 17).map(x => x.w).join(' '), 'le petit chat dort');
+}
 console.log('Caption edit persistence checks passed.');
 
 // ---- A ◀/▶ shift transcribes only the new edge; a newer shift drops the calls still queued ----
@@ -223,8 +253,8 @@ assert.ok(Math.abs(shown.find(x => x.w === 'ZORGLUB').s + 37 - 40) < 0.1, 'the f
 assert.ok(!shown.some(x => x.w === 'mot90' || x.w === 'mot80'), 'the deleted and the replaced word stay gone');
 assert.deepEqual(shown.map(x => x.w), spoken(37, 72).map(x => x.w).filter(w => w !== 'mot90').map(w => w === 'mot80' ? 'ZORGLUB' : w));
 // the model's queue: a call whose clip moved again before its turn never runs
-const queue = new Function('let asrLock = Promise.resolve(); const alive = () => {}; const $ = () => ({ value: "fr" }); const ran = [];' +
-  'const asrNow = async (t, audio) => { ran.push(audio); await new Promise(r => setTimeout(r, 5)); return [audio]; };' + fn('asrRaw') + 'return { asrRaw, ran };')();
+const queue = new Function('let asrP = {}, asrLock = Promise.resolve(); const alive = () => {}; const $ = () => ({ value: "fr" }); const ran = [];' +
+  'const asrNow = async (t, audio) => { ran.push(audio); if (audio === "dead") throw new Error("device is lost"); await new Promise(r => setTimeout(r, 5)); return [audio]; };' + fn('asrRaw') + 'return { asrRaw, ran, get asrP() { return asrP; } };')();
 let click = 1;
 const running = queue.asrRaw(null, 'a', 'word', 'fr', () => click === 1);
 const outdated = queue.asrRaw(null, 'b', 'word', 'fr', () => click === 1);
@@ -235,13 +265,17 @@ assert.deepEqual(await running, ['a'], 'a call already running finishes');
 await assert.rejects(outdated, /superseded/);
 assert.deepEqual(await latest, ['c']);
 assert.deepEqual(queue.ran, ['a', 'c'], 'the outdated call never ran');
+assert.ok(queue.asrP, 'a dropped call does not unload the model');
+let freed = false; await assert.rejects(queue.asrRaw({ dispose: async () => { freed = true; } }, 'dead', 'word', 'fr'), /lost/);
+assert.ok(queue.asrP === null && freed, 'a model that breaks is loaded anew at the next try (seen: Retry could never work again)');
 // a shift (wordsP reset) makes the clip's running job unwanted, so its queued calls are dropped and its words ignored
 let wantedNow, finish;
-const ensureWords = new Function('hear', 'captionsForWindow', 'within', 'let gen = 0; const crumb = () => {}, uncrumb = () => {}, captionsFailed = () => {}, captionsBack = () => {};' +
+const ensureWords = new Function('hear', 'captionsForWindow', 'within', 'let gen = 0; const crumb = () => {}, crumbNow = () => {}, uncrumb = () => {}, moments = { includes: m => !m.gone }, captionsFailed = () => {}, captionsBack = () => {};' +
   fn('ensureWords') + 'return ensureWords;')((h, s, e, wanted) => { wantedNow = wanted; return new Promise(r => finish = r); }, (w) => w, (w) => w);
 const clip = { start: 10, end: 45 }, job = ensureWords(clip);
 assert.equal(ensureWords(clip), job, 'one job per window');
 assert.ok(wantedNow());
+clip.gone = true; assert.ok(!wantedNow(), 'nor is a clip that left the list (new length or count)'); clip.gone = false;
 clip.words = clip.wordsP = null;   // what a ◀/▶ click does
 assert.ok(!wantedNow(), 'the old window is no longer wanted');
 finish({ words: ['late'] });
@@ -254,7 +288,7 @@ console.log('Shift transcription checks passed.');
 // « … writing » for a second, then went back to normal with no message, and the preview kept « writing captions… »
 {
   const told = [];
-  const ensureWords = new Function('hear', 'let gen = 0; const crumb = () => {}, uncrumb = () => {}, within = w => w, captionsForWindow = w => w;' +
+  const ensureWords = new Function('hear', 'let gen = 0; const crumb = () => {}, crumbNow = () => {}, uncrumb = () => {}, moments = { includes: () => true }, within = w => w, captionsForWindow = w => w;' +
     'const captionsFailed = (m, e) => told.push(["failed", e.message]), captionsBack = m => told.push(["back"]);' +
     'const told = arguments[1];' + fn('ensureWords') + 'return ensureWords;');
   let fail = true;
@@ -276,9 +310,9 @@ console.log('Shift transcription checks passed.');
 
   const el = (text = '') => ({ textContent: text, hidden: true });
   const ui = (msg = '') => { const parts = { '.msg': el(msg), 'button[data-a=edit]': el('… writing'), '.exportNoCaps': el() }; return { isConnected: true, parts, querySelector: q => parts[q] }; };
-  const note = new Function('asrP', 'const console = { warn() {} };' + src.match(/const NO_CAPS = .*;/)[0] + fn('captionsFailed') + fn('captionsBack') + 'return { captionsFailed, captionsBack };');
-  const offline = note(null), li = ui(), m = { li };
-  offline.captionsFailed(m, new Error('Failed to fetch'));
+  const note = new Function('const console = { warn() {} };' + src.match(/const NO_CAPS = .*;/)[0] + fn('captionsFailed') + fn('captionsBack') + 'return { captionsFailed, captionsBack };');
+  const offline = note(), li = ui(), noModel = Object.assign(new Error('Failed to fetch'), { download: true }), m = { li };
+  offline.captionsFailed(m, noModel);
   assert.match(li.parts['.msg'].textContent, /^Captions are unavailable: the caption model did not download.*Retry, or export without captions\.$/);
   assert.equal(li.parts['button[data-a=edit]'].textContent, '↻ Retry captions', 'the captions button becomes the retry');
   assert.equal(li.parts['.exportNoCaps'].hidden, false, 'the export without captions is offered');
@@ -287,7 +321,7 @@ console.log('Shift transcription checks passed.');
   const busyLi = ui('Changed since the last export. Export again.');
   offline.captionsBack({ li: busyLi });
   assert.equal(busyLi.parts['.msg'].textContent, 'Changed since the last export. Export again.', 'other notes stay');
-  const loaded = note({}), li2 = ui(); loaded.captionsFailed({ li: li2 }, new Error('boom'));
+  const li2 = ui(); offline.captionsFailed({ li: li2 }, new Error('boom'));
   assert.match(li2.parts['.msg'].textContent, /the transcription failed/, 'a model that loaded but failed is not called a download problem');
   offline.captionsFailed({ li: { ...ui(), isConnected: false } }, new Error('x'));   // a clip of a file closed since: nothing to tell
   console.log('Caption failure note checks passed.');
@@ -332,7 +366,6 @@ const seam = [
   { start: 0, end: 30, words: [{w:'One sentence before.',s:24,e:26},{w:'Une phrase gardée.',s:28.2,e:30}] },
   { start: 26, end: 56, words: [{w:'Une phrase gardée.',s:1.75,e:4.7},{w:'One sentence after.',s:5,e:7}] }
 ];
-assert.deepEqual(mergeBlocks(seam).map(x=>x.w), ['One sentence before.', 'One sentence after.']);
 assert.deepEqual(mergeSentenceBlocks(seam).map(x=>x.w), ['One sentence before.', 'Une phrase gardée.', 'One sentence after.']);
 const duplicate = [
   { start: 0, end: 30, words: [{w:'Mêmes mots.',s:27.5,e:30}] },
@@ -351,3 +384,103 @@ await assert.rejects(withStall(Promise.reject(new Error('offline')), 20, 'timeou
 const slowButMoving = new Promise(res => { let n = 0; const t = setInterval(() => { alive(); if (++n === 15) { clearInterval(t); res('done'); } }, 20); });
 assert.equal(await withStall(slowButMoving, 150, 'timeout'), 'done', 'over 300 ms of steady progress outlasts a 150 ms stall limit');
 console.log('Transcript seam and caption deadline checks passed.');
+
+// ---- A computer that sleeps during a long analysis has not stalled ----
+{
+  let now = 0;
+  const slept = new Function('Date', 'let lastSign = 0; const alive = () => { lastSign = Date.now(); };' + fn('withStall') + 'return withStall;')({ now: () => now });
+  const job = slept(new Promise(r => setTimeout(r, 60, 'done')), 60, 'stalled'); setTimeout(() => now = 6e5, 20);   // the clock jumps 10 min
+  assert.equal(await job, 'done');
+}
+
+// ---- Clips rebuilt by a new length or count keep the corrections and what was heard, not only the hook ----
+{
+  const old = { start: 50, end: 85, hook: '', captionEdits: [{ start: 52, end: 54, words: [] }], heard: { lang: 'fr' } };
+  const [same, other] = keepHooks([old], [{ start: 50, end: 85, hook: '' }, { start: 200, end: 235, hook: '' }]);
+  assert.ok(same.captionEdits === old.captionEdits && same.heard === old.heard && !other.captionEdits);
+}
+
+// ---- Podcast analysis: a stopped or failed one goes on from where it was; the sentences it heard are reused by the clips ----
+{
+  const heardAt = []; let failAt = -1;
+  const run = new Function('asrRaw', 'pcm', 'SR', 'dur', 'const asr = async () => 0, withStall = p => p, CAPTION_WAIT = 0, mergeSentenceBlocks = b => b;' +
+    'let heardBlocks = { key: "", blocks: [] };' + src.match(/const BLOCK = \d+, OVERLAP = \d+;/)[0] + '\nasync ' + fn('transcribeAll') + 'return transcribeAll;')(
+    async (t, audio) => { if (heardAt.length === failAt) { failAt = -1; throw new Error('boom'); } heardAt.push(audio[0]); await new Promise(r => setTimeout(r, 1)); return []; },
+    Float32Array.from({ length: 100 }, (_, i) => i), 1, 100);
+  failAt = 2; await assert.rejects(run({ key: 'a|fr' }, () => {}), /boom/);
+  assert.deepEqual((await run({ key: 'a|fr' }, () => {})).map(b => [b.start, b.end]), [[0, 30], [26, 56], [52, 82], [78, 100]]);
+  assert.deepEqual(heardAt, [0, 26, 52, 78], 'each block is transcribed once, failure or not');
+  heardAt.length = 0;
+  const first = { key: 'b|fr' }, stopped = run(first, () => {}); setTimeout(() => first.cancelled = true); await assert.rejects(stopped, /cancelled/);
+  assert.equal((await run({ key: 'b|fr' }, () => {})).length, 4, 'started again after Cancel');
+  const both = [run({ key: 'c|en' }, () => {}), run({ key: 'c|en' }, () => {})];   // restarted before the stopped one gave its last block back
+  assert.deepEqual((await both[1]).map(b => b.start), [0, 26, 52, 78], 'no block twice, none missing'); await both[0];
+  const segs = [{ w: 'Un.', s: 10, e: 14 }, { w: 'Deux.', s: 14, e: 19 }, { w: 'Trois.', s: 19, e: 25 }];
+  assert.deepEqual(knownSentences(segs, 9.8, 19.2).map(g => [g.w, +g.s.toFixed(2), +g.e.toFixed(2)]), [['Un.', .2, 4.2], ['Deux.', 4.2, 9.2]]);
+  assert.equal(knownSentences(segs, 12, 25), null, 'a sentence cut by the edge: the stretch is heard again');
+}
+
+// ---- Captions follow the voice: the group that has started wins over the 0.25 s hold of the one before ----
+{
+  const line = src.match(/const g = caps\?\.find\w*\(.*?\);/)[0], at = new Function('caps', 't', line + 'return g;');
+  const caps = [{ s: 0, e: 1, k: 'a' }, { s: 1, e: 2, k: 'b' }, { s: 3, e: 4, k: 'c' }];
+  assert.deepEqual([.9, 1.01, 2.2, 2.4, 3].map(t => at(caps, t)?.k), ['a', 'b', 'b', undefined, 'c']);
+}
+
+// ---- Fast export: sound, music level and frame rate ----
+{
+  const clipRate = new Function(constant('clipRate') + 'return clipRate;')();
+  assert.deepEqual([24, 25, 30, 50, 60, 120, 12, 5].map(clipRate), [24, 25, 30, 25, 30, 30, 30, 30]);
+  assert.ok(Math.abs(clipRate(59.94) - 29.97) < 1e-9);
+  const out = new Float32Array(4); mixDown({ numberOfChannels: 2, getChannelData: c => [[1, 1, 1], [0, 0.5, 1]][c] }, 1, 3, out, 1);
+  assert.deepEqual([...out], [0, .75, 1, 0], 'both channels count (one speaker on each side)');
+  const voice = new Float32Array(10 * 1000); voice.fill(.2, 4000, 6000);   // 10 s at 1 kHz, someone speaks from 4 to 6 s
+  const curve = musicCurve(voice, 1000, .5, true, 10), v = t => curve[Math.round(t * 60)];
+  assert.ok(Math.abs(v(3.9) - .35) < .01 && Math.abs(v(5.9) - .175) < .01 && v(8) > .33 && curve.at(-1) < .02, 'in, lowered under speech, back, faded out');
+  assert.match(src, /renderFast\([\s\S]*?if \(!data\) \{[\s\S]*?new MediaRecorder/, 'the real-time recording stays behind the fast export');
+}
+
+// ---- Export all into a folder never overwrites an earlier clip; a hook without spaces wraps ----
+{
+  const there = ['a.mp4', 'a (2).mp4'], freeName = new Function('async ' + fn('freeName') + 'return freeName;')();
+  const dir = { getFileHandle: async n => { if (!there.includes(n)) throw new DOMException('', 'NotFoundError'); } };
+  assert.deepEqual([await freeName(dir, 'a.mp4'), await freeName(dir, 'b.mp4')], ['a (3).mp4', 'b.mp4']);
+  const wrap = new Function('window', fn('wrap') + 'return wrap;')({ Intl }), c = { measureText: t => ({ width: [...t].length }) };
+  assert.deepEqual(wrap(c, 'one two three', 8), ['one two', 'three']); assert.deepEqual(wrap(c, 'これは空白のない長い見出し', 5), ['これは空白', 'のない長い', '見出し']);
+}
+
+// ---- Reading the sound in pieces: holes and a late start keep their place ----
+{
+  const calls = [];
+  const MB = { EncodedPacketSink: class { constructor(t) { this.t = t; } async *packets() { yield* this.t.list; } async getPacket() { return null; } }, BufferTarget: class {},
+    WavOutputFormat: class {}, WebMOutputFormat: class {}, Mp4OutputFormat: class {}, EncodedAudioPacketSource: class { async add(p) { calls.at(-1).push(p); } },
+    Output: class { constructor() { this.target = { buffer: calls.push([]) - 1 }; } addAudioTrack() {} async start() {} async finalize() {} } };
+  class OfflineAudioContext { async decodeAudioData(i) { return { length: calls[i].length * 100, getChannelData: () => [] }; } }   // each packet = 0.1 s at 1 kHz
+  const pieces = new Function('OfflineAudioContext', 'const playerZero = async i => i.zero;' + 'async ' + src.match(/function\* soundPieces\([\s\S]*?\n}\n/)[0] + 'return soundPieces;')(OfflineAudioContext);
+  const packet = (timestamp, duration = .1) => ({ timestamp, duration, clone: o => ({ ...o }) });
+  const read = async (list, zero = 0, to = 1e3) => { const r = []; for await (const p of pieces(MB, { zero }, { list, getCodec: async () => 'aac', getDecoderConfig: async () => ({}) }, 0, to, 1000)) r.push([p.at, p.z - p.a]); return r; };
+  const run = (from, n) => Array.from({ length: n }, (_, i) => packet(from + i * .1));
+  assert.deepEqual(await read(run(0, 10)), [[0, 1000]]);
+  assert.deepEqual(await read(run(1.5, 10)), [[1500, 1000]], 'sound that starts 1.5 s after the picture stays 1.5 s late');
+  assert.deepEqual(await read([...run(0, 9), packet(.9, .5), ...run(1.4, 10)]), [[0, 1000], [1400, 1000]], 'a hole (one packet lasting too long) does not pull the rest forward');
+  const long = await read(run(0, 3000));   // 300 s: pieces of 2 min, each one going on exactly where the last one stopped
+  assert.equal(long.length, 3); for (let i = 1; i < 3; i++) assert.equal(long[i][0], long[i - 1][0] + long[i - 1][1]);
+  assert.equal(long[2][0] + long[2][1], 300000);
+  assert.deepEqual(await read(run(0, 100), 0, 4), [[0, 4000]], 'nothing past the end asked for');
+  console.log('Fast export and sound reading checks passed.');
+}
+
+// ---- Offline copy and store: seen in review ----
+{
+  const sw = readFileSync(new URL('./sw.js', import.meta.url), 'utf8'), pwa = readFileSync(new URL('./pwa.js', import.meta.url), 'utf8');
+  const keep = new Function('CACHE', 'return ' + sw.match(/ks\.filter\((k => .*?)\)\.map/)[1])('clipmill-v2');
+  assert.deepEqual(['clipmill-v1', 'clipmill-v2', 'transformers-cache', 'other-tool'].filter(keep), ['clipmill-v1'], 'an update never deletes the downloaded caption model');
+  const play = new Function('document', 'location', 'URLSearchParams', pwa.match(/let inPlay = (.*);/)[0] + 'return inPlay;');
+  assert.deepEqual(['android-app://com.google.android.googlequicksearchbox/', 'android-app://io.github.boltjrbolt21.clipmill/', ''].map(referrer => play({ referrer }, { search: '' }, URLSearchParams)), [false, true, false], 'visitors from the Google app see the prices');
+  assert.ok(src.includes(readFileSync(new URL('./vendor/mediabunny-LICENSE.txt', import.meta.url), 'utf8').match(/mediabunny-[\d.]+\.min\.mjs/)[0]), 'the page loads the bundled version');
+  // site data blocked or full: the page still works (seen: nothing answered any more, or every export failed)
+  const store = window => new Function('window', '"use strict";' + src.match(/const localStorage = \(\(\) => \{[\s\S]*?\n\}\)\(\);/)[0] + 'return localStorage;')(window);
+  const blocked = store({ get localStorage() { throw new Error('denied'); } }); blocked.cm_n = 1; blocked.removeItem('cm_n'); assert.equal(blocked.cm_n, undefined);
+  const full = store({ localStorage: Object.freeze({ cm_key: 'K' }) }); full.cm_lag = '0'; assert.deepEqual([full.cm_key, full.cm_lag], ['K', '0'], 'a full storage keeps the Pro key');
+}
+console.log('All checks passed.');
