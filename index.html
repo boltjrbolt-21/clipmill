@@ -35,7 +35,7 @@ h1{font-size:clamp(32px,5vw,56px);line-height:1.05;margin:0 0 16px;letter-spacin
 h1 em{font-style:normal;color:var(--acc)}
 .sub{color:var(--mut);font-size:19px;max-width:640px;margin:0 auto 28px}
 #drop{display:block;border:2px dashed #3a3a46;border-radius:18px;padding:28px 20px;max-width:640px;margin:0 auto;cursor:pointer;background:var(--card);transition:.15s}
-#drop.over,#drop:hover{border-color:var(--acc);background:#1d1d16}
+#drop.over,#drop:hover,#drop:focus-within{border-color:var(--acc);background:#1d1d16}
 #drop b{font-size:20px;display:block}#drop small{color:var(--mut)}
 .cta{font-size:20px;padding:12px 30px;margin-bottom:10px}
 .free{color:var(--mut);font-size:15px;max-width:640px;margin:14px auto 0}
@@ -109,7 +109,7 @@ dialog::backdrop{background:#000a}
   <h1>Long video in.<br><em>Captioned shorts</em> out.</h1>
   <p class="sub">ClipMill turns a long video into captioned shorts, without sending the video to a server.</p>
   <p id="notice" hidden></p>
-  <label id="drop"><input id="file" type="file" accept="video/*" hidden>
+  <label id="drop"><input id="file" type="file" accept="video/*" style="position:absolute;opacity:0;width:1px;height:1px">
     <span class="btn primary cta">Try it free</span>
     <b><span class="fine">or drop a video here</span><span class="coarse">Choose a video on this device</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
   <p class="free">Free: 3 clips a day, each with a small “Made with ClipMill” watermark. No sign-up. <a href="#pricing">Pro</a> removes both limits.</p>
@@ -142,9 +142,9 @@ dialog::backdrop{background:#000a}
         <label>Caption position<select id="cpos"><option value="0.7">Low</option><option value="0.5">Middle</option><option value="0.3">High</option></select></label>
         <label>Background music <input id="music" type="file" accept="audio/*"></label>
         <label>Music volume <input id="musicVol" type="range" min="0" max="100" value="35"></label>
-        <input id="musicAt" type="hidden" value="0">
         <div id="musicBox" hidden style="grid-column:1/-1">
           <canvas id="musicWave" height="56" style="width:100%;height:56px;display:block;cursor:pointer;border-radius:6px;background:#111;touch-action:none" title="Click or drag to choose the part of the song used in the clip"></canvas>
+          <input id="musicAt" type="range" min="0" max="0" step="0.1" value="0" aria-label="Where the part of the song used in the clip starts" style="width:100%">
           <div class="row" style="margin-top:6px"><button class="sm" id="musicPlay">▶ Listen</button><span class="t" id="musicSpan"></span><span class="t">Click or drag on the song to pick the part you want.</span></div>
         </div>
         <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="duck" checked>Lower the music when someone speaks</label>
@@ -184,10 +184,10 @@ dialog::backdrop{background:#000a}
 <section id="faq">
   <h2>FAQ</h2>
   <details><summary>Why is it so cheap compared to other AI clippers?</summary><p>Other tools upload your video to their servers and pay for every minute they process, so they bill you per minute. ClipMill runs on your own computer, so there is nothing to meter.</p></details>
-  <details><summary>Is my video really not uploaded?</summary><p>Yes. Once the page and the caption model (about 80 MB, downloaded once) are loaded, turn off your Wi-Fi: finding moments and exporting still work.</p></details>
+  <details><summary>Is my video really not uploaded?</summary><p>Yes. Once the page and the caption model (140 to 210 MB depending on your computer, downloaded once) are loaded, turn off your Wi-Fi: finding moments and exporting still work.</p></details>
   <details><summary>Can I use it for clipping campaigns?</summary><p>Yes, that's what it's built for. Always follow each campaign's rules (allowed footage, required tags, disclosure).</p></details>
   <details><summary>What does the free plan include?</summary><p>Every feature, for 3 exported clips a day in this browser. Each free clip carries a small “Made with ClipMill” watermark. An export that fails or that you cancel is not counted. Pro ($9/month) or Lifetime ($39 once) removes the limit and the watermark.</p></details>
-  <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on a computer works best (fast captions with WebGPU, MP4 export). Keep the tab visible while a clip exports: it renders in real time. Phones have much less memory, so long videos may not load there, and iPhone support is still being tested: try a short video first.</p></details>
+  <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on a computer works best (fast captions with WebGPU, MP4 export). There a clip exports two to three times faster than it plays, and goes on (more slowly) while the window is hidden. A browser that can't do that records the clip in real time instead: keep the tab visible while it does. Phones have much less memory, so long videos may not load there, and iPhone support is still being tested: try a short video first.</p></details>
 </section>
 <footer>ClipMill · Your files never leave your device.</footer>
 </main>
@@ -218,80 +218,190 @@ const CFG = {
 };
 const $ = s => document.querySelector(s);
 const SR = 16000;
+// Everything below uses this one. With site data blocked, the first read used to stop the whole page (no video could be
+// chosen, no button worked); with storage full, every export failed on its first write. The page then remembers nothing.
+const localStorage = (() => {
+  const real = () => window.localStorage;
+  try { real().cm_t = 1; delete real().cm_t; return real(); }
+  catch { let o = {}; try { o = { ...real() }; } catch {} return Object.assign(o, { removeItem: k => { delete o[k]; } }); }
+})();
 let pcm, dur = 0, live = 0, moments = [], z = [], busy = false;   // live: where the sound really ends
 const player = $('#player'), rv = $('#rv'), wave = $('#wave');
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const status = t => $('#status').textContent = t;
+const tell = t => { $('#notice').textContent = t; $('#notice').hidden = false; $('#notice').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
 
 // ---------- low-memory devices ----------
 // A phone browser (iOS Safari above all) kills and reloads a page that uses too much memory, with no error to catch.
-// So each heavy step leaves a breadcrumb in localStorage. If the page starts with one still there, it died during
-// that step: say so, and switch that step to a lighter setting on this device.
-const PHONE = matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 700;
-const crumb = s => { try { if (s) localStorage.cm_step = s; else localStorage.removeItem('cm_step'); } catch {} };
-const uncrumb = s => { if (localStorage.cm_step === s) crumb(); };
-const LITE = () => !!localStorage.cm_lite;   // set once the normal caption model has run this device out of memory
+// So each heavy step leaves a breadcrumb. If the page starts with one still there, it died during that step: say so, and
+// switch that step to a lighter setting on this device. The breadcrumb belongs to the tab (sessionStorage): kept where all
+// tabs see it, a second tab opened during an export took it for a crash and lowered the quality on that device for good.
+const TOUCH = matchMedia('(pointer:coarse)').matches;
+const PHONE = TOUCH && Math.min(screen.width, screen.height) < 700;
+let stepOver = () => {};
+const crumb = s => {
+  stepOver();
+  try {
+    if (!s) return sessionStorage.removeItem('cm_step');
+    sessionStorage.cm_step = s;
+    // held while the step runs, dropped by the browser with a dead page: a duplicated tab starts with a copy of the note, and sees here that the first tab is alive
+    const over = new Promise(r => stepOver = r), id = sessionStorage.cm_lock = 'cm_step' + Math.random();
+    navigator.locks?.request(id, () => over).catch(() => {});
+  } catch {}
+};
+const crumbNow = () => { try { return sessionStorage.cm_step; } catch {} };
+const uncrumb = s => { if (crumbNow() === s) crumb(); };
+const LITE = () => !!localStorage.cm_light;   // set once the normal caption model has run this device out of memory
 
 // the page died during `step`; f = fallbacks already on -> the flag to set (if any) and what to tell the user
 function recovery(step, f) {
   if (step === 'load') return { text: 'The page restarted while reading your video: it is too heavy for this device. Try a shorter video, or one saved in 1080p instead of 4K.' };
   if (step === 'podcast') return f.lite
     ? { text: 'The page restarted during the Podcast analysis: it needs more memory than this device has. Use Audio peaks here, or a computer.' }
-    : { flag: 'cm_lite', text: 'The page restarted during the Podcast analysis: the device ran out of memory. ClipMill now uses its light caption model on this device. Load your video again.' };
+    : { flag: 'cm_light', text: 'The page restarted during the Podcast analysis: the device ran out of memory. ClipMill now uses its light caption model on this device. Load your video again.' };
   if (step === 'captions') return f.lite
     ? { flag: 'cm_nocaps', text: 'The page restarted while writing captions: this device does not have enough memory for them. Captions are now off on this device (you can turn them back on in the settings). Load your video again.' }
-    : { flag: 'cm_lite', text: 'The page restarted while writing captions: the device ran out of memory. ClipMill now uses its light caption model on this device. Load your video again.' };
-  if (step === 'render') return f.small
-    ? { text: 'The page restarted again while rendering the clip. Try a shorter clip, close your other tabs and apps, or export on a computer.' }
-    : { flag: 'cm_small', text: 'The page restarted while rendering the clip: the device ran out of memory. ClipMill now exports in 720×1280 on this device. Load your video again.' };
+    : { flag: 'cm_light', text: 'The page restarted while writing captions: the device ran out of memory. ClipMill now uses its light caption model on this device. Load your video again.' };
+  if (step === 'fast') return { flag: 'cm_slow', text: 'The page restarted while making the clip: the device ran out of memory. ClipMill now records clips in real time on this device: slower, but lighter. Load your video again.' };
+  if (step === 'render') return !f.touch || f.small   // a computer that crashed once was stuck in 720p for good
+    ? { text: 'The page restarted while rendering the clip. Load your video again. If it happens again, try a shorter clip, close your other tabs and apps, or export on a computer.' }
+    : { flag: 'cm_720', text: 'The page restarted while rendering the clip: the device ran out of memory. ClipMill now exports in 720×1280 on this device. Load your video again.' };
   return { text: '' };
 }
 {
-  const died = localStorage.cm_step; crumb();
+  let died = crumbNow(); crumb();
+  if (died && (await navigator.locks?.query().catch(() => {}))?.held.some(l => l.name === sessionStorage.cm_lock)) died = '';
   if (died) {
-    const r = recovery(died, { lite: LITE(), small: !!localStorage.cm_small });
-    if (r.flag) localStorage[r.flag] = '1';
+    const r = recovery(died, { lite: LITE(), small: !!localStorage.cm_720, touch: TOUCH });
+    if (r.flag) localStorage[r.flag] = Date.now();
     if (r.text) { $('#notice').textContent = r.text; $('#notice').hidden = false; }
   }
   addEventListener('pagehide', () => crumb());   // a normal reload or close is not a crash (a killed page never gets this event)
 }
 
 // ---------- load ----------
-$('#file').onchange = e => load(e.target.files[0]);
-const drop = $('#drop');
-drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
-drop.ondragleave = () => drop.classList.remove('over');
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); };
+$('#file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; e.target.blur(); load(f); };   // emptied, so the same file can be chosen again; blurred, or Space opens the file dialog again
+// a file dropped anywhere on the page is loaded: next to the box, the browser used to open it instead of the page (work lost)
+const drop = $('#drop'), dragsFile = e => e.dataTransfer?.types.includes('Files') && !e.target.matches?.('input[type=file]');
+addEventListener('dragover', e => { if (dragsFile(e)) { e.preventDefault(); drop.classList.add('over'); } });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('drop', e => { drop.classList.remove('over'); if (dragsFile(e)) { e.preventDefault(); load(e.dataTransfer.files[0]); } });
 
 // The browser reads the file but cannot draw its picture, only the sound: ProRes, or HEVC on a PC without a decoder for
 // it. Seen: a ProRes .mov in Chrome gave 2 moments and a "Done ✓" export of 35 s of sound over one frozen frame, and the
 // free export was counted. Unknown until the metadata is in (iOS may load it only on a tap): "not loaded" is not "no picture".
 const noPicture = v => v.readyState >= 1 && !v.videoWidth;
+const BUSY = 'A clip is being exported. Open the next video when it is done.';
 const NO_PICTURE = "This browser can't show the picture of this video: its format (ProRes, or HEVC on some PCs) isn't supported here, so clips would have no picture. Convert it to MP4 (H.264), or try another browser.";
 
 async function load(f) {
-  if (!f || busy) return;
-  if (!f.type.startsWith('video/')) return alert('Please choose a video file.');
-  // ponytail: whole file read into memory, fine up to ~2 GB; stream-demux the audio track if users bring bigger VODs
-  if (f.size > 2.5e9) return alert('This file is over 2.5 GB. Trim it first (or export the part you want) and try again.');
+  if (!f) return;
+  if (busy) return tell(BUSY);   // not alert(): it would freeze the clip being recorded
+  // some systems give no type at all to .mkv or .ts: the name decides then (a dropped .srt must not wipe the clips)
+  if (f.type ? !f.type.startsWith('video/') : !/\.(mkv|webm|mp4|m4v|mov|m?ts|m2ts|3gp|ogv)$/i.test(f.name)) return alert('Please choose a video file.');
   URL.revokeObjectURL(player.src);
+  srcFile = f; fastOff = slow(); fastFails = 0;   // what stopped the last file (its format, say) may not concern this one
   player.src = rv.src = URL.createObjectURL(f);
-  $('#studio').hidden = false; $('#studio').scrollIntoView({ behavior: 'smooth' });
-  if (analysing) cancelled = true;   // a new file replaces any analysis still running
-  srcWords = null; srcKey = ''; gen++; pcm = null;
-  moments = []; renderList(); status('Reading the audio… (stays on your device)');
+  $('#studio').hidden = false;
+  if (job) { job.cancelled = true; job = null; $('#anal').hidden = true; }   // a new file replaces any analysis still running
+  srcWords = srcSegs = null; srcKey = ''; gen++; pcm = null; dur = 0; z = [];
+  moments = before = []; player.ontimeupdate = null; renderList(); drawWave(); status('Reading the audio… (stays on your device)');
   $('#notice').hidden = true; $('#modelStatus').hidden = true; crumb('load');
   const source = gen;
-  player.addEventListener('loadedmetadata', () => { if (source === gen && noPicture(player)) { $('#notice').textContent = NO_PICTURE; $('#notice').hidden = false; } }, { once: true });
+  player.onloadedmetadata = player.onerror = () => noPicture(player) ? tell(NO_PICTURE) : $('#studio').scrollIntoView({ behavior: 'smooth' });   // one scroll only: two of them raced
   try {
-    const buf = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await f.arrayBuffer());
+    const sound = await readSound(f, p => source === gen && status(`Reading the audio… ${Math.round(p * 100)}% (stays on your device)`));
     if (source !== gen) return;
-    pcm = buf.getChannelData(0); dur = buf.duration;
+    // an end trimmed without re-encoding is still in the file; a length far too short is Firefox misreading a recording made by Chrome
+    pcm = player.duration * 10 * SR > sound.length ? sound.subarray(0, player.duration * SR) : sound; dur = pcm.length / SR;
   } catch {
     if (source !== gen) return;
     pcm = null; return status('Could not read the sound of this file. Try an MP4, MOV or WebM with audio.');
   } finally { if (source === gen) uncrumb('load'); }
   analyse(); detect();
+}
+
+// ---------- reading the file (Mediabunny, vendor/) ----------
+// The video is read in pieces, never whole: a 25 min file (678 MB) took 2.2 GB of memory just to load, which is what
+// kills the page on a phone. Loaded on first use; if it cannot run here, the browser's own whole-file reading takes over.
+let mbP, srcFile = null;
+const media = () => mbP ??= import('./vendor/mediabunny-1.66.8.min.mjs').catch(e => { mbP = null; throw e; });
+async function openMedia(MB, f) {
+  const input = new MB.Input({ source: new MB.BlobSource(f), formats: MB.ALL_FORMATS });
+  let joined = false; const off = MB.Logging.on('warn', a => { joined ||= /multiple edits/.test(a); });
+  try { await input.getTracks(); } finally { off(); }
+  if (joined) { input.dispose(); throw new Error('several takes joined by an edit list'); }   // the player follows them all, Mediabunny only the first
+  return input;
+}
+// the sound track the player plays: the first enabled one (getPrimaryAudioTrack() prefers the highest bitrate)
+const soundTrack = async (MB, input) => (await input.getAudioTracks({ sortBy: async t => MB.prefer((await t.getDisposition()).default) }))[0];
+// where the player starts counting: Chrome's in the file's own time, a late start (a live recording) included; Firefox's at the
+// first sample
+const playerZero = async input => navigator.userAgent.includes('Firefox') ? Math.max(0, await input.getFirstTimestamp()) : 0;
+
+// The sound of [from, to) (seconds, as the player counts them) of a file's main sound track, decoded by the browser at
+// `rate` in pieces of about 2 min. Yields { buf, a, z, at }: samples a..z of buf belong at sample `at` of the window.
+async function* soundPieces(MB, input, track, from, to, rate) {
+  const zero = await playerZero(input);
+  const codec = await track.getCodec() || '', decoderConfig = await track.getDecoderConfig(), sink = new MB.EncodedPacketSink(track);
+  let batch = [], lead = 0, usual;   // lead: packets already played, sent again because a decoder needs a short run-up
+  // a hole in the recording is stored as one packet lasting too long: the browser's whole-file decoding closes it up, and
+  // all that follows comes early (seen: 0.08 s in a joined video). Here the sound restarts at the right time after it.
+  const lasts = p => p.duration > usual + 0.03 ? usual : p.duration;
+  const decode = async () => {
+    // the packets are copied as they are into a small file of their own, the one thing every browser can decode
+    const format = codec.startsWith('pcm') ? new MB.WavOutputFormat() : /opus|vorbis/.test(codec) ? new MB.WebMOutputFormat() : new MB.Mp4OutputFormat();
+    const file = new MB.Output({ format, target: new MB.BufferTarget() }), copy = new MB.EncodedAudioPacketSource(codec);
+    file.addAudioTrack(copy); await file.start();
+    for (const p of batch) await copy.add(p.clone({ timestamp: p.timestamp - batch[0].timestamp }), { decoderConfig });
+    await file.finalize();
+    const buf = await new OfflineAudioContext(1, 1, rate).decodeAudioData(file.target.buffer);
+    const sample = t => Math.round((t - zero - from) * rate), last = batch.at(-1);
+    const shift = sample(last.timestamp + lasts(last)) - buf.length;   // aligned on its end: some decoders drop the first samples
+    const a = Math.max(0, -shift, lead ? sample(batch[lead].timestamp) - shift : 0), z = Math.min(buf.length, Math.round((to - from) * rate) - shift);
+    return { buf, a, z, at: a + shift };
+  };
+  const first = from > 0 ? await sink.getPacket(zero + from - 0.25) ?? undefined : undefined;
+  for await (const p of sink.packets(first)) {
+    if (p.timestamp >= zero + to) break;
+    const prev = batch.at(-1);
+    const gap = prev && p.timestamp - prev.timestamp - lasts(prev) > 0.03;
+    if (gap || (prev && p.timestamp - batch[lead].timestamp > 120)) { yield await decode(); batch = gap ? [] : batch.slice(-12); lead = batch.length; }
+    if (prev && p.duration < 0.13 && Math.abs(p.duration - prev.duration) < 0.005) usual = p.duration;   // the current rhythm: two alike in a row, and not a silence (over 0.13 s in Opus)
+    batch.push(p);
+  }
+  if (batch.length > lead) yield await decode();
+}
+
+// the whole sound as mono samples: 16 kHz for the peaks and for Whisper, less for the drawing of a song
+const NO_SOUND = 'no sound track';
+async function readSound(f, progress = () => {}, rate = SR) {
+  try {
+    const MB = await media(), input = await openMedia(MB, f);
+    try {
+      const track = await soundTrack(MB, input);
+      if (!track) throw new Error(NO_SOUND);
+      const len = await track.computeDuration() - await playerZero(input), out = new Float32Array(Math.round(len * rate));
+      for await (const { buf, a, z, at } of soundPieces(MB, input, track, 0, len, rate)) {
+        if (z > a) mixDown(buf, a, z, out, at);
+        progress((at + z - a) / out.length);
+      }
+      return out;
+    } finally { input.dispose(); }
+  } catch (e) {
+    if (e.message === NO_SOUND || f.size > 2.5e9) throw e;   // over 2.5 GB the browser cannot hold the whole file in memory
+    console.warn('reading the whole file instead', e);
+    const buf = await new OfflineAudioContext(1, 1, rate).decodeAudioData(await f.arrayBuffer()), out = new Float32Array(buf.length);
+    mixDown(buf, 0, buf.length, out, 0);
+    return out;
+  }
+}
+
+// samples a..z of every channel, averaged into out from `at`: with one speaker per channel, the left one alone (what was
+// read before) lost half of the conversation
+function mixDown(buf, a, z, out, at) {
+  const n = buf.numberOfChannels;
+  for (let c = 0; c < n; c++) { const d = buf.getChannelData(c); for (let i = a, o = at; i < z; i++, o++) out[o] += d[i] / n; }
 }
 
 // Phone share sheet (Save Video to Photos, TikTok…). iOS opens it only from the tap itself, so nothing is awaited first.
@@ -346,65 +456,75 @@ function detect() {
   if (!pcm) return;
   $('#fallback').hidden = true;
   if ($('#mode').value === 'podcast') return podcastDetect();
-  moments = keepHooks(moments, pick(z, live, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null })));
+  moments = keepHooks(moments.length ? moments : before, pick(z, live, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null })));
   renderList(); drawWave();
   status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
 }
 $('#len').onchange = $('#count').onchange = $('#mode').onchange = () => !busy && detect();
-$('#lang').onchange = () => { if ($('#mode').value === 'podcast' && !busy) detect(); };
+$('#lang').onchange = () => {   // captions written in the other language are written again, corrections included
+  for (const m of [...moments, ...before]) { m.words = m.wordsP = m.base = null; m.captionEdits = []; m.li.querySelector('textarea').hidden = true; showCheck(m); }
+  if ($('#mode').value === 'podcast' && !busy) detect(); else if (sel) select(sel);
+};
 
 // whole-source transcript, cached for the session (per file + language) so changing clip length or count is instant
-let srcWords = null, srcKey = '', analysing = false, cancelled = false, gen = 0;   // gen: bumped per loaded file
+let srcWords = null, srcSegs = null, srcKey = '', gen = 0;   // gen: bumped per loaded file
+let job = null;      // the analysis running now: { key, lang, cancelled }
+let before = [];     // the clips on screen before an analysis emptied the list: their hooks and corrections come back after it
+let heardBlocks = { key: '', blocks: [] };   // what an analysis has heard so far: stopped or failed, the next one goes on from there
 const BLOCK = 30, OVERLAP = 4;   // Whisper hears 30 s at a time; 4 s overlap so no word is cut at a block edge
 
 // Whole-source speech ranks clips with approximate word times; each clip still has its own caption pass.
-async function transcribeAll(onProgress) {
-  const audio = pcm, length = dur, source = gen, language = $('#lang').value;
-  const t = await asr(), blocks = [];
-  for (let st = 0; st < length; st += BLOCK - OVERLAP) {
-    if (cancelled || source !== gen) throw new Error('cancelled');
-    const end = Math.min(length, st + BLOCK);
-    const words = await withStall(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', language),
+async function transcribeAll(mine, onProgress) {
+  const audio = pcm, length = dur, wanted = () => !mine.cancelled;
+  if (heardBlocks.key !== mine.key) heardBlocks = { key: mine.key, blocks: [] };
+  const { blocks } = heardBlocks;
+  while ((blocks.at(-1)?.end ?? 0) < length) {
+    if (!wanted()) throw new Error('cancelled');
+    const st = blocks.length * (BLOCK - OVERLAP), end = Math.min(length, st + BLOCK);
+    const t = await asr(), words = await withStall(asrRaw(t, audio.subarray(Math.floor(st * SR), Math.floor(end * SR)), 'seg', mine.lang, wanted),
       CAPTION_WAIT, 'A transcription block took too long.');
-    if (cancelled || source !== gen) throw new Error('cancelled');
-    blocks.push({ start: st, end, words });
-    onProgress(end / length);
-    if (end >= length) break;
+    if (blocks.length * (BLOCK - OVERLAP) === st) blocks.push({ start: st, end, words });   // else a stopped analysis had already asked for this block
+    if (wanted()) onProgress(end / length);
   }
-  return spread(mergeSentenceBlocks(blocks));
+  return mergeSentenceBlocks(blocks);
 }
 
 async function podcastDetect() {
-  if (analysing) return;
-  const key = `${pcm.length}|${$('#lang').value}`, g = gen, olds = moments;
+  const lang = $('#lang').value, key = `${gen}|${lang}`;
+  if (job?.key === key && !job.cancelled) {   // this very analysis is running: the Audio peaks clips looked at meanwhile go, as at its start
+    if (moments.length) before = moments;
+    moments = []; renderList(); drawWave(); return status('Listening to the whole video to find what is said… (nothing leaves your device)');
+  }
+  if (job) { job.cancelled = true; job = null; $('#anal').hidden = true; uncrumb('podcast'); }   // it was for another language, or is being stopped
   if (srcKey !== key) {
-    analysing = true; cancelled = false; srcWords = null;
+    const mine = job = { key, lang, cancelled: false };
+    if (moments.length) before = moments;
     moments = []; renderList(); drawWave();
     $('#anal').hidden = false; $('#aprog').value = 0;
     status('Listening to the whole video to find what is said… (nothing leaves your device)'); crumb('podcast');
     try {
-      const w = await transcribeAll(p => { $('#aprog').value = p; status(`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
-      if (g !== gen) return;   // another file was loaded meanwhile
-      srcWords = w; srcKey = key;
+      const segs = await transcribeAll(mine, p => { $('#aprog').value = p; if ($('#mode').value === 'podcast') status(`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
+      if (job !== mine) return;   // another file or language took over meanwhile
+      srcSegs = segs; srcWords = spread(segs); srcKey = key;
     } catch (e) {
-      if (g !== gen) return;
+      if (job !== mine) return;
       console.error(e);
-      status(cancelled ? 'Podcast analysis cancelled. Run it again, or use Audio peaks.'
+      status(mine.cancelled ? 'Podcast analysis cancelled. Run it again (it goes on from where it stopped), or use Audio peaks.'
         : `Podcast analysis failed (${e.message || e}). The caption model may not have downloaded, or this browser lacks memory for it.`);
       $('#fallback').hidden = false;
       return;
     } finally {
-      analysing = false; $('#anal').hidden = true; uncrumb('podcast');
+      if (job === mine) { job = null; $('#anal').hidden = true; uncrumb('podcast'); }
     }
   }
   if ($('#mode').value !== 'podcast') return;   // user switched back to Audio peaks during the analysis: keep the cache, show nothing
   const r = podcastPick(srcWords, z, live, +$('#len').value, +$('#count').value);
-  if (r.error) { moments = []; renderList(); drawWave(); status(r.error); $('#fallback').hidden = false; return; }
-  moments = keepHooks(olds, r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true })));
+  if (r.error) { if (moments.length) before = moments; moments = []; renderList(); drawWave(); status(r.error); $('#fallback').hidden = false; return; }
+  moments = keepHooks(moments.length ? moments : before, r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true })));
   renderList(); drawWave();
   status(`${moments.length} moment${moments.length > 1 ? 's' : ''} picked from what's said (${srcWords.length} words). Ranked by simple text cues: check them before posting.`);
 }
-$('#cancel').onclick = () => { cancelled = true; status('Cancelling after the current 30 s block…'); };
+$('#cancel').onclick = () => { if (job) job.cancelled = true; status('Cancelling after the current 30 s block…'); };
 $('#toPeaks').onclick = () => { $('#mode').value = 'peaks'; detect(); };
 
 function drawWave() {
@@ -413,10 +533,9 @@ function drawWave() {
   c.fillStyle = '#ffe14d33';
   for (const m of moments) c.fillRect(m.start / dur * w, 0, Math.max(2, (m.end - m.start) / dur * w), h);
   c.fillStyle = '#8a8a99';
-  const step = Math.max(1, Math.floor(z.length / w));
-  for (let x = 0; x < w; x++) {
+  if (z.length) for (let x = 0; x < w; x++) {
     const v = z[Math.floor(x / w * z.length)] ?? 0, bh = Math.max(1, Math.min(h, (v + 2) / 6 * h));
-    if (x % step === 0 || step === 1) c.fillRect(x, h - bh, 1, bh);
+    c.fillRect(x, h - bh, 1, bh);
   }
 }
 wave.onclick = e => { if (dur) { player.currentTime = e.offsetX / wave.clientWidth * dur; player.play(); } };
@@ -442,13 +561,13 @@ function renderList() {
     inp.onfocus = () => select(m);
     const ta = li.querySelector('textarea');
     ta.oninput = () => {
-      if (busy || !m.base) return;
+      if (!m.base) return;   // also during the export of another clip: the box is open, what is typed there counts
       m.words = retime(m.base, ta.value);
-      m.captionEdits = rememberCaptionEdit(m.captionEdits || [], m.start, m.end, m.words);
+      m.captionEdits = rememberCaptionEdit(m.editsBefore, m.start, m.end, m.words, ...editSpan(m));   // not from the last keystroke: a word typed then put back would stay changed
       stale(m); select(m);
     };
     li.onclick = e => {
-      const a = e.target.dataset.a; if (!a || busy) return;
+      const a = e.target.dataset.a; if (!a || (busy && a !== 'share')) return;
       if (a === 'play') preview(m);
       if (a === 'back' || a === 'fwd') {
         const d = a === 'back' ? -3 : 3, len = m.end - m.start;
@@ -471,7 +590,8 @@ function renderList() {
         const windowStart = m.start, source = gen;
         ensureWords(m).then(w => {
           if (!w || source !== gen || m.start !== windowStart || !m.li?.isConnected || busy) return;
-          m.base ??= w.map(x => ({ ...x })); ta.value = w.map(x => x.w).join(' ');
+          if (!m.base) { m.base = w.map(x => ({ ...x })); m.editsBefore = m.captionEdits || []; }
+          ta.value = w.map(x => x.w).join(' ');
           ta.hidden = false; select(m); ta.focus();
         }, () => {})   // a failure is shown on the clip (captionsFailed)
           .finally(() => { if (btn.textContent === '… writing') btn.textContent = '✎ Captions'; });
@@ -513,16 +633,22 @@ for (const id of ['layout', 'focus', 'caps', 'hl', 'cpos', 'lang']) $('#' + id).
 $('#layout').addEventListener('input', () => refreshFraming(sel));
 
 // edited caption text -> caption words. Words left untouched keep their timing; a run of changed words shares the time
-// of the words it replaces (text typed where nothing was said gets the gap before the next kept word).
+// of the words it replaces. Words added where nothing was heard get the gap before the next kept word, or, when there is
+// no room there (under 0.15 s a word, they would never be seen), share the time of the word before them, or after them.
 function retime(orig, text) {
+  orig = orig.map(x => ({ ...x }));
   const neu = text.trim().split(/\s+/).filter(Boolean), n = orig.length, k = neu.length;
   const L = Array.from({ length: n + 1 }, () => new Uint16Array(k + 1));   // longest common subsequence, from the end
   for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) L[i][j] = orig[i].w === neu[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   const out = [];
   const fill = (i0, i1, j0, j1) => {   // new words j0..j1 take the place of old words i0..i1
     if (j1 === j0) return;
-    const s = i1 > i0 ? orig[i0].s : out.at(-1)?.e ?? 0, e = i1 > i0 ? orig[i1 - 1].e : Math.max(s, orig[i0]?.s ?? s + 0.3 * (j1 - j0));
-    for (let j = j0; j < j1; j++) out.push({ w: neu[j], s: s + (e - s) * (j - j0) / (j1 - j0), e: s + (e - s) * (j - j0 + 1) / (j1 - j0) });
+    let ws = neu.slice(j0, j1), s = i1 > i0 ? orig[i0].s : out.at(-1)?.e ?? 0, e = i1 > i0 ? orig[i1 - 1].e : Math.max(s, orig[i0]?.s ?? s + 0.3 * ws.length);
+    if (i1 === i0 && e - s < 0.15 * ws.length) {
+      if (out.length) { const p = out.pop(); ws = [p.w, ...ws]; s = p.s; }
+      else if (orig[i0]) { const step = (orig[i0].e - s) / (ws.length + 1); e = orig[i0].s = s + step * ws.length; }
+    }
+    ws.forEach((w, k) => out.push({ w, s: s + (e - s) * k / ws.length, e: s + (e - s) * (k + 1) / ws.length }));
   };
   let i = 0, j = 0, i0 = 0, j0 = 0;
   while (i < n && j < k) {
@@ -533,16 +659,27 @@ function retime(orig, text) {
   return out;
 }
 
+// The stretch of the clip a correction speaks for. A first or last word left as it was is not part of it: the clip's edge
+// often cuts that word, and once the clip is moved the word heard whole must win over the cut one.
+function editSpan(m) {
+  const first = m.base[0], last = m.base.at(-1);
+  const kept = (a, b) => a && b && a.w === b.w && a.s === b.s && a.e === b.e;   // same times too: an added word can share its slot
+  const from = kept(m.words[0], first) ? m.start + first.e : m.start;
+  const to = kept(m.words.at(-1), last) ? m.start + last.s : m.end;
+  return from < to ? [from, to] : [m.start, m.end];
+}
+
 // Edited intervals use absolute source time, so shifting back can restore corrections and deletions.
-function rememberCaptionEdit(previous, start, end, words) {
+// words: of the clip [start, end); the edit covers [from, to) of it
+function rememberCaptionEdit(previous, start, end, words, from = start, to = end) {
   const keep = previous.flatMap(edit => {
-    if (edit.end <= start || edit.start >= end) return [edit];
+    if (edit.end <= from || edit.start >= to) return [edit];
     const parts = [];
-    if (edit.start < start) parts.push({ ...edit, end: start });
-    if (edit.end > end) parts.push({ ...edit, start: end });
+    if (edit.start < from) parts.push({ ...edit, end: from });
+    if (edit.end > to) parts.push({ ...edit, start: to });
     return parts;
   });
-  keep.push({ start, end, words: words.map(w => ({ ...w, s: w.s + start, e: w.e + start })) });
+  keep.push({ start: from, end: to, words: words.map(w => ({ ...w, s: w.s + start, e: w.e + start })) });
   return keep;
 }
 
@@ -561,15 +698,19 @@ function captionsForWindow(fresh, edits, start, end) {
     .map(w => ({ ...w, s: Math.max(0, w.s - start), e: Math.min(end, w.e) - start }));
 }
 
-// carry hook texts over when clips are re-detected (new length, count or mode):
-// each new clip takes the hook of the old clip it overlaps most
+// carry the user's work over when clips are re-detected (new length, count or mode): each new clip takes the hook of the
+// old clip it overlaps most, and likewise the corrected captions and what was already heard there (both in source time)
 function keepHooks(olds, news) {
-  const left = olds.filter(o => o.hook);
-  for (const n of news) {
-    let best = null, most = 0;
-    for (const o of left) { const ov = Math.min(o.end, n.end) - Math.max(o.start, n.start); if (ov > most) { most = ov; best = o; } }
-    if (best) { n.hook = best.hook; left.splice(left.indexOf(best), 1); }
-  }
+  const carry = (has, give) => {
+    const left = olds.filter(has);
+    for (const n of news) {
+      let best = null, most = 0;
+      for (const o of left) { const ov = Math.min(o.end, n.end) - Math.max(o.start, n.start); if (ov > most) { most = ov; best = o; } }
+      if (best) { give(n, best); left.splice(left.indexOf(best), 1); }
+    }
+  };
+  carry(o => o.hook, (n, o) => { n.hook = o.hook; });
+  carry(o => o.captionEdits?.length || o.heard, (n, o) => { n.captionEdits = o.captionEdits; n.heard = o.heard; });
   return news;
 }
 
@@ -590,7 +731,9 @@ function preview(m) {
     ensureWords(m).then(done, done);
   }
   player.currentTime = m.start; player.play().catch(() => {});   // rejected when another click pauses it right away
-  player.ontimeupdate = () => { if (player.currentTime >= m.end) { player.pause(); player.ontimeupdate = null; } };
+  player.ontimeupdate = () => {   // well past the end = the user went elsewhere in the video: leave it playing
+    if (player.currentTime >= m.end) { if (player.currentTime < m.end + 1) player.pause(); player.ontimeupdate = null; }
+  };
 }
 
 // ---------- captions (local Whisper) ----------
@@ -599,26 +742,34 @@ let lastSign = 0;
 const alive = () => { lastSign = Date.now(); };   // a sign of progress: model download bytes, a transcribed block
 
 // rejects with `message` once nothing has moved for `ms`. A fixed total deadline failed real first exports: the
-// caption model (about 80 MB) took over 60 s to download, so the export gave up while the download was going fine.
+// caption model (over 130 MB) took over 60 s to download, so the export gave up while the download was going fine.
 function withStall(work, ms, message) {
   alive();
   let timer;
+  let tick = Date.now();
   const stalled = new Promise((_, reject) => {
-    timer = setInterval(() => { if (Date.now() - lastSign > ms) reject(new Error(message)); }, Math.min(1000, ms / 4));
+    timer = setInterval(() => {
+      const now = Date.now();
+      if (now - tick > Math.max(1000, ms / 2)) alive();   // this timer itself did not run: the computer slept, that is not a stall
+      tick = now;
+      if (now - lastSign > ms) reject(new Error(message));
+    }, Math.min(1000, ms / 4));
   });
   return Promise.race([work, stalled]).finally(() => clearInterval(timer));
 }
 
-let asrP;
+let asrP, copies = 0;
 function asr() {
   if (asrP) return asrP;
   let active = true;
   const source = gen, progress = $('#modelStatus');
   const load = (async () => {
-    const { pipeline } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1' + (copies ? '?' + copies : ''));   // exact version: cached for good, and never changes under us
     const lite = LITE();   // the light model gets French badly wrong (measured), so it is only the fallback after a crash
     const gpu = !lite && !PHONE && !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
-    return pipeline('automatic-speech-recognition', lite ? CFG.modelLite : CFG.model, {
+    // on the processor the model runs in a worker: on the page itself, one analysis froze every button, Cancel included, to its end
+    if (!gpu) env.backends.onnx.wasm.proxy = true;
+    const build = () => pipeline('automatic-speech-recognition', lite ? CFG.modelLite : CFG.model, {
       device: gpu ? 'webgpu' : 'wasm',
       // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
       dtype: { encoder_model: 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
@@ -629,26 +780,45 @@ function asr() {
         progress.textContent = `Downloading caption model (once): ${Math.round(p.progress)}%`;
       },
     });
+    // one small file refused by the server is enough to fail the whole model (seen often): what did arrive is kept, ask again for the rest
+    for (let left = 2; ; left--) {
+      try {
+        const t = await build();
+        // graphics driver reset: the model then never answers again (its calls hang), and only a fresh copy of the library works
+        if (gpu) (t.lost = Promise.resolve(env.backends.onnx.webgpu.device).then(d => d.lost).then(() => { asrP = null; copies++; throw new Error('the graphics card was reset'); })).catch(() => {});
+        return t;
+      } catch (e) { if (!left || !active) throw e; console.warn('caption model: trying again', e); }
+      await new Promise(r => setTimeout(r, 1500));
+    }
   })();
   asrP = withStall(load, CAPTION_WAIT, 'The caption model stopped downloading.')
-    .catch(e => { asrP = null; throw e; })
+    .catch(e => { asrP = null; throw Object.assign(new Error(e.message || String(e)), { download: true }); })
     .finally(() => { active = false; progress.hidden = true; });
   return asrP;
 }
 
-async function transcribe(m, wanted) {
-  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR)), language = $('#lang').value;
+async function transcribe(m, wanted, language) {
+  const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
+  const known = srcKey === `${gen}|${language}` ? knownSentences(srcSegs, m.start, m.end) : null;
   const t = await asr();
-  return wordsOf(t, audio, language, wanted);
+  return wordsOf(t, audio, language, wanted, known);
+}
+
+// The sentences of [start, end) that the Podcast analysis has already heard, relative to start: one Whisper pass less for
+// each clip. null when the stretch cuts one of them (what is said in the part inside is not known).
+function knownSentences(segs, start, end) {
+  const inside = segs.filter(g => Math.min(g.e, end) - Math.max(g.s, start) > 0.3);
+  if (inside.some(g => g.s < start - 0.3 || g.e > end + 0.3)) return null;
+  return inside.map(g => ({ ...g, s: Math.max(0, g.s - start), e: Math.min(end, g.e) - start }));
 }
 
 // a clip's caption words; one transcription at most, shared by the preview and the export
 function ensureWords(m) {
   if (m.words) return Promise.resolve(m.words);
   if (m.wordsP) return m.wordsP;
-  crumb('captions');
+  if (!crumbNow()) crumb('captions');   // written ahead during an export, that export's own step stays noted
   const start = m.start, end = m.end, source = gen;
-  let p; const wanted = () => m.wordsP === p && source === gen;   // a newer shift or file drops this job's queued calls
+  let p; const wanted = () => m.wordsP === p && source === gen && moments.includes(m);   // a newer shift, file or list of clips drops this job's queued calls
   p = m.wordsP = hear(m.heard, start, end, wanted).then(heard => {
     if (!wanted()) return null;
     m.heard = heard;
@@ -666,7 +836,7 @@ const NO_CAPS = 'Captions are unavailable';
 function captionsFailed(m, e) {
   if (!m.li?.isConnected) return;
   console.warn('captions failed', e);
-  m.li.querySelector('.msg').textContent = `${NO_CAPS}: ${asrP ? 'the transcription failed' : 'the caption model did not download (check the connection)'}. Retry, or export without captions.`;
+  m.li.querySelector('.msg').textContent = `${NO_CAPS}: ${e.download ? 'the caption model did not download (check the connection)' : 'the transcription failed'}. Retry, or export without captions.`;
   m.li.querySelector('button[data-a=edit]').textContent = '↻ Retry captions';
   m.li.querySelector('.exportNoCaps').hidden = false;
 }
@@ -683,7 +853,7 @@ function captionsBack(m) {   // written after all: the failure note goes
 const CTX = 10;   // measured on a French news clip: with 3 s the new words came out worse (30 % errors vs 22 %), 10 s matches a whole-clip pass
 async function hear(heard, start, end, wanted) {
   const lang = $('#lang').value;
-  const part = async (s, e) => ({ lang, s, e, words: (await transcribe({ start: s, end: e }, wanted)).map(w => ({ ...w, s: w.s + s, e: w.e + s })) });
+  const part = async (s, e) => ({ lang, s, e, words: (await transcribe({ start: s, end: e }, wanted, lang)).map(w => ({ ...w, s: w.s + s, e: w.e + s })) });
   if (!heard || heard.lang !== lang || heard.e <= start || heard.s >= end) return part(start, end);
   if (start < heard.s - 0.1) heard = joinHeard(await part(start, heard.s + CTX), heard);
   if (end > heard.e + 0.1) heard = joinHeard(heard, await part(heard.e - CTX, end));
@@ -697,11 +867,14 @@ function joinHeard(x, y) {
   let a = null, b = null;
   for (const p of x.words) {
     if (!key(p) || mid(p) < y.s + 0.5 || mid(p) > x.e - 0.5) continue;   // not at an edge, where a word can be cut off
-    const q = y.words.find(o => key(o) === key(p) && Math.abs(o.s - p.s) < 0.5);
+    const off = o => Math.abs(o.s - p.s), q = y.words.filter(o => key(o) === key(p) && off(o) < 0.5).sort((m, n) => off(m) - off(n))[0];   // the nearest: a word said twice in a row was doubled
     if (q && (!a || Math.abs(mid(p) - centre) < Math.abs(mid(a) - centre))) { a = p; b = q; }
   }
   const words = a ? [...x.words.filter(w => w.s <= a.s), ...y.words.filter(w => w.s > b.s)]
-    : [...x.words.filter(w => mid(w) < centre), ...y.words.filter(w => mid(w) >= centre)];   // nothing in common: silence
+    : (() => {   // nothing in common: silence, or one of the two skipped this part: what only the other heard is kept
+      const l = Math.max(y.s, x.words.findLast(w => mid(w) < centre)?.e ?? y.s), r = Math.min(x.e, y.words.find(w => mid(w) >= centre)?.s ?? x.e);
+      return [...x.words.filter(w => mid(w) < centre || w.e <= r), ...y.words.filter(w => mid(w) >= centre || w.s >= l)].sort((m, n) => m.s - n.s);
+    })();
   return { ...x, e: Math.max(x.e, y.e), words };
 }
 
@@ -716,20 +889,24 @@ function within(words, start, end) {
 // whole sentences (measured: 7 words out of 80 on one 30 s news block). Its sentence mode never skips but only times
 // whole sentences. So both run; every sentence where the word pass came back short is redone on its own (short audio
 // does not skip), and if that still fails its words are spread evenly over the sentence.
-async function wordsOf(t, audio, language, wanted) {
+async function wordsOf(t, audio, language, wanted, known) {
   const ask = (a, mode) => asrRaw(t, a, mode, language, wanted);
-  let words = await blockwise(audio, 20, 3, a => ask(a, 'word'));
-  const segs = await blockwise(audio, BLOCK, OVERLAP, a => ask(a, 'seg'), mergeSentenceBlocks);
+  let words = await blockwise(audio, 20, 3, a => ask(a, 'word'), joinBlocks);
+  const segs = known ?? await blockwise(audio, BLOCK, OVERLAP, a => ask(a, 'seg'), mergeSentenceBlocks);
   for (const g of runs(missing(segs, words))) {
-    const s0 = Math.max(0, g.s - 0.3), e0 = Math.min(audio.length / SR, g.e + 0.3);
+    const s0 = Math.max(0, g.s - 1), e0 = Math.min(audio.length / SR, g.e + 1);   // 1 s around it: the neighbours' words must not be cut
     const again = (await ask(audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
     words = patchWords(words, g, again);
   }
   return words;
 }
 
-// run f on blocks of at most `len` s overlapping by `ov` s, results merged at the middle of each overlap
-async function blockwise(audio, len, ov, f, merge = mergeBlocks) {
+// words heard in overlapping blocks -> one list. Cut at a fixed time, a word timed on either side of it by the two blocks was lost.
+const joinBlocks = blocks => blocks.map(b => ({ s: b.start, e: b.end, words: b.words.map(w => ({ ...w, s: w.s + b.start, e: w.e + b.start })) }))
+  .reduce((x, y) => joinHeard(x, y)).words;
+
+// run f on blocks of at most `len` s overlapping by `ov` s, then merge what they heard
+async function blockwise(audio, len, ov, f, merge) {
   const d = audio.length / SR, blocks = [];
   for (let st = 0; st < d; st += len - ov) {
     const end = Math.min(d, st + len);
@@ -779,7 +956,7 @@ function spread(segs) {
 // A call nobody wants any more by its turn (the clip moved again) is dropped without running.
 let asrLock = Promise.resolve();
 function asrRaw(t, audio, mode, language = $('#lang').value, wanted = () => true) {
-  const run = asrLock.then(() => { if (!wanted()) throw new Error('superseded'); return asrNow(t, audio, mode, language); })
+  const run = asrLock.then(() => { if (!wanted()) throw new Error('superseded'); return Promise.race([asrNow(t, audio, mode, language), t?.lost].filter(Boolean)).catch(e => { asrP = null; Promise.resolve(t).then(t => t?.dispose?.()).catch(() => {}); throw e; }); })   // a model that failed is loaded anew at the next try
     .then(r => { alive(); return r; });
   asrLock = run.catch(() => {});
   return run;
@@ -802,7 +979,10 @@ function joinWords(words) {
 // audio (at most 30 s) -> 'word': [{w, s, e}] one per word; 'seg': [{w: sentence text, s, e}] one per sentence.
 // Times are relative to the start of `audio`.
 async function asrNow(t, audio, mode, language) {
-  const opt = { language, task: 'transcribe' }, d = audio.length / SR;
+  const d = audio.length / SR;
+  // The model can loop on a phrase until its limit (seen: 5 s of speech, 25 s of work): nobody says 20 tokens a second (Hindi
+  // or Thai come closest), so the limit follows the length. Every token is a sign of progress for withStall.
+  const opt = { language, task: 'transcribe', max_new_tokens: Math.min(440, Math.ceil(d * 20) + 20), streamer: { put: alive, end() {} } };
   if (mode === 'word') {
     try {
       const r = await t(audio, { ...opt, return_timestamps: 'word' });
@@ -828,23 +1008,6 @@ function groups(words) {
 // ---------- Podcast mode: pick clips from what's said ----------
 // Whisper only transcribes; the ranking below is plain text heuristics (hook, self-contained start,
 // complete ending, speech density). It can't judge whether an idea is actually interesting.
-
-// blocks [{start, end, words (times relative to block)}] overlapping in time -> one list, absolute times.
-// Each overlap is cut at its middle, so every moment comes from the block that heard it with most context.
-function mergeBlocks(blocks) {
-  const out = [];
-  blocks.forEach((b, i) => {
-    const lo = i ? (blocks[i - 1].end + b.start) / 2 : -Infinity, hi = i < blocks.length - 1 ? (b.end + blocks[i + 1].start) / 2 : Infinity;
-    for (const w of b.words) {
-      const s = w.s + b.start, e = w.e + b.start, prev = out.at(-1);
-      if (s < lo || s >= hi) continue;
-      // ponytail: the same word heard by both blocks can land either side of the cut; same text within 0.3 s = duplicate
-      if (prev && prev.w.toLowerCase() === w.w.toLowerCase() && Math.abs(prev.s - s) < 0.3) continue;
-      out.push({ w: w.w, s, e });
-    }
-  });
-  return out;
-}
 
 // Sentence timestamps can straddle a seam or jitter across it in opposite directions.
 // Keep the usual owner for each segment, then recover a rejected segment if its neighbor did not cover it.
@@ -960,13 +1123,19 @@ function podcastPick(words, z, dur, len, n) {
 // ---------- render ----------
 const W = 1080, H = 1920, rc = document.createElement('canvas'); rc.width = W; rc.height = H;
 const cx = rc.getContext('2d'), bg = document.createElement('canvas'); bg.width = 72; bg.height = 128;
-const SMALL = !!localStorage.cm_small;   // set after a render ran this device out of memory: export 720x1280 instead
+const SMALL = TOUCH && !!localStorage.cm_720;   // set after a render ran this phone or tablet out of memory: export 720x1280 instead
 if (SMALL) { rc.width = 720; rc.height = 1280; cx.scale(720 / W, 1280 / H); }
 const bx = bg.getContext('2d');
+// Safari has no canvas blur: the background showed blocky, readable text. There it goes down to 18x32 and back up instead.
+const tiny = 'filter' in bx ? null : document.createElement('canvas').getContext('2d');
+if (tiny) { tiny.canvas.width = 18; tiny.canvas.height = 32; }
 
+// v: a video element, or a decoded frame (a Mediabunny VideoSample, drawn straight from the decoder: a copy to a canvas halves the speed)
+const sizeOf = v => [v.videoWidth || v.displayWidth, v.videoHeight || v.displayHeight];
+const paint = (c, v, ...at) => v.draw ? v.draw(c, ...at) : c.drawImage(v, ...at);
 function cover(c, v, w, h, focus = 0.5) {
-  const vw = v.videoWidth, vh = v.videoHeight, s = Math.max(w / vw, h / vh), sw = w / s, sh = h / s;
-  c.drawImage(v, (vw - sw) * focus, (vh - sh) / 2, sw, sh, 0, 0, w, h);
+  const [vw, vh] = sizeOf(v), s = Math.max(w / vw, h / vh), sw = w / s, sh = h / s;
+  paint(c, v, (vw - sw) * focus, (vh - sh) / 2, sw, sh, 0, 0, w, h);
 }
 
 // Tracking points are computed once for each clip, then reused by preview and export.
@@ -987,6 +1156,7 @@ function focusAt(points, time, fallback) {
 }
 
 async function videoAt(v, time) {
+  if (v.error || !v.readyState) await mediaReady(v, 'loadedmetadata', () => v.load());   // a player that broke down (graphics driver reset) stays broken until loaded again
   if (Math.abs(v.currentTime - time) < 0.0001 && v.readyState >= 2 && !v.seeking) return;
   await mediaReady(v, 'seeked', () => { v.currentTime = time; });
 }
@@ -1023,7 +1193,7 @@ function faceDetector() {
 function framingFor(m) {
   const start = m.start, end = m.end, url = player.src;
   const key = url + '|' + start + '|' + end;
-  if (m.framing?.key === key) return m.framing;
+  if (m.framing?.key === key && m.framing.status !== 'failed') return m.framing;   // a failure (slow download, busy page) is tried again
   const state = m.framing = { key, points: [], status: 'working' };
   const valid = () => player.src === url && m.framing === state &&
     m.start === start && m.end === end && $('#layout').value === 'face' && (sel === m || busy);
@@ -1083,7 +1253,17 @@ function refreshFraming(m) {
 
 function wrap(c, text, maxW) {
   const lines = []; let line = '';
-  for (const w of text.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  // a word wider than a line (Japanese, Chinese and Thai have no spaces) is cut into pieces that fit
+  const pieces = w => {
+    if (c.measureText(w).width <= maxW) return [w];
+    const out = [''];
+    for (const { segment } of window.Intl.Segmenter ? new Intl.Segmenter().segment(w) : [...w].map(segment => ({ segment }))) {   // not by code point: it cuts Thai vowels and joined emoji in half
+      if (out.at(-1) && c.measureText(out.at(-1) + segment).width > maxW) out.push('');
+      out[out.length - 1] += segment;
+    }
+    return out;
+  };
+  for (const w of text.split(/\s+/).flatMap(pieces)) { const t = line ? line + ' ' + w : w; if (c.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
   return line ? [...lines, line] : lines;
 }
 
@@ -1091,17 +1271,20 @@ const RTL = new Set(['ar', 'he', 'fa', 'ur', 'ps', 'sd', 'yi']);
 
 // one 1080x1920 frame of clip m at clip time t, from video v onto context c (the export canvas or the scaled preview)
 function draw(c, v, m, caps, t) {
-  const vw = v.videoWidth, vh = v.videoHeight;
+  const [vw, vh] = sizeOf(v);
   const layout = $('#layout').value, manual = $('#focus').value / 100;
   if (layout === 'crop' || layout === 'face') {
     const focus = layout === 'face' ? focusAt(m.framing?.points, t, manual) : manual;
     cover(c, v, W, H, focus);
   }
   else {
-    bx.filter = 'blur(3px)'; cover(bx, v, bg.width, bg.height); c.imageSmoothingQuality = 'high';
+    if (!tiny) bx.filter = 'blur(3px)';
+    cover(bx, v, bg.width, bg.height);
+    if (tiny) { tiny.drawImage(bg, 0, 0, 18, 32); bx.drawImage(tiny.canvas, 0, 0, bg.width, bg.height); }
+    c.imageSmoothingQuality = 'high';
     c.drawImage(bg, -40, -40, W + 80, H + 80); c.fillStyle = '#0006'; c.fillRect(0, 0, W, H);
     const h = Math.min(H, W * vh / vw), w = h * vw / vh;
-    c.drawImage(v, (W - w) / 2, (H - h) / 2 - (h < H * 0.6 ? 90 : 0), w, h);
+    paint(c, v, 0, 0, vw, vh, (W - w) / 2, (H - h) / 2 - (h < H * 0.6 ? 90 : 0), w, h);
   }
   if (m.hook) {
     c.font = '800 62px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -1110,11 +1293,12 @@ function draw(c, v, m, caps, t) {
     c.fillStyle = '#fff'; c.beginPath(); c.roundRect((W - bw) / 2, top - 30, bw, lines.length * lh + 60 - 18, 22); c.fill();
     c.fillStyle = '#111'; lines.forEach((l, i) => c.fillText(l, W / 2, top + lh / 2 - 6 + i * lh));
   }
-  const g = caps?.find(g => t >= g.s && t <= g.e + 0.25);
+  const g = caps?.findLast(g => t >= g.s && t <= g.e + 0.25);   // the last one started: it does not wait for the 0.25 s the one before stays on
   if (g) {
-    const words = g.words.map(w => w.w.toUpperCase()); let size = 92;
+    const words = g.words.map(w => w.w.toLocaleUpperCase($('#lang').value));   // Turkish: iyi -> İYİ, not IYI
+    c.font = '900 92px system-ui, sans-serif';
+    const size = Math.min(92, Math.floor(92 * 960 / c.measureText(words.join(' ')).width));   // always fits: long words ran off both sides
     c.font = `900 ${size}px system-ui, sans-serif`;
-    while (c.measureText(words.join(' ')).width > 960 && size > 50) c.font = `900 ${size -= 4}px system-ui, sans-serif`;
     c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = size * 0.18;
     let x = (W - c.measureText(words.join(' ')).width) / 2; const y = H * $('#cpos').value;
     const order = [...words.keys()]; if (RTL.has($('#lang').value)) order.reverse();   // right-to-left scripts: first word on the right
@@ -1172,10 +1356,12 @@ $('#music').onchange = async e => {
   $('#musicAt').value = 0; musicPeaks = null; $('#musicBox').hidden = !f; moments.forEach(stale);
   if (!f) return;
   try {   // loudness every 50 ms, for the waveform
-    const a = (await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await f.arrayBuffer())).getChannelData(0);
+    const a = await readSound(f, undefined, 8000);
+    if (f !== $('#music').files[0]) return;   // another song was chosen meanwhile
     musicDur = a.length / 8000; musicPeaks = [];
     for (let i = 0; i < a.length; i += 400) { let s = 0; const e2 = Math.min(i + 400, a.length); for (let j = i; j < e2; j++) s += a[j] * a[j]; musicPeaks.push(Math.sqrt(s / (e2 - i))); }
-  } catch { musicDur = 0; $('#musicSpan').textContent = 'Could not read this audio file.'; }
+    $('#musicAt').max = musicDur;
+  } catch { if (f !== $('#music').files[0]) return; musicDur = 0; $('#musicSpan').textContent = 'Could not read this audio file.'; }
   drawMusic();
 };
 ['musicVol', 'duck'].forEach(id => $('#' + id).onchange = () => moments.forEach(stale));
@@ -1186,7 +1372,7 @@ function musicWindow(at, len, dur) { return dur > len ? Math.max(0, Math.min(at,
 function drawMusic(play = -1) {
   const cv = $('#musicWave'); if (!musicPeaks || cv.offsetParent === null) return;
   const w = cv.width = cv.clientWidth * devicePixelRatio, h = cv.height = 56 * devicePixelRatio, c = cv.getContext('2d');
-  const at = +$('#musicAt').value, len = clipLen(), top = Math.max(...musicPeaks) || 1;
+  const len = clipLen(), at = musicWindow(+$('#musicAt').value, len, musicDur), top = musicPeaks.reduce((a, b) => Math.max(a, b), 0) || 1;   // spread into Math.max(), a song of over 1 h 40 broke the page
   const x0 = at / musicDur * w, x1 = x0 + Math.min(len, musicDur) / musicDur * w;
   c.fillStyle = '#ffe14d22'; c.fillRect(x0, 0, x1 - x0, h);
   for (let x = 0; x < w; x++) {
@@ -1197,15 +1383,17 @@ function drawMusic(play = -1) {
   $('#musicSpan').textContent = `Uses ${fmt(at)} → ${fmt(at + len)} of ${fmt(musicDur)}`;
 }
 function pickMusic(e) {
+  if (busy) return;   // the clip being made keeps the part it started with
   const cv = $('#musicWave'), r = cv.getBoundingClientRect(), len = clipLen();
   const t = (e.clientX - r.left) / r.width * musicDur - len / 2;   // the click centres the window
   $('#musicAt').value = musicWindow(t, len, musicDur).toFixed(1); moments.forEach(stale); drawMusic();
 }
 $('#musicWave').onpointerdown = e => { if (!musicDur) return; $('#musicWave').setPointerCapture(e.pointerId); pickMusic(e); };
 $('#musicWave').onpointermove = e => { if (e.buttons && musicDur) pickMusic(e); };
+$('#musicAt').oninput = e => { e.target.value = musicWindow(+e.target.value, clipLen(), musicDur).toFixed(1); moments.forEach(stale); drawMusic(); };
 $('#musicPlay').onclick = () => {
   if (!musicPrev.paused) { musicPrev.pause(); $('#musicPlay').textContent = '▶ Listen'; drawMusic(); return; }
-  const at = +$('#musicAt').value; prevStop = at + clipLen();
+  const at = musicWindow(+$('#musicAt').value, clipLen(), musicDur); prevStop = at + clipLen();
   musicPrev.currentTime = at; musicPrev.volume = 0.8; musicPrev.play().catch(() => {}); $('#musicPlay').textContent = '■ Stop';
   (function f() {
     if (musicPrev.paused) return;
@@ -1249,11 +1437,12 @@ const once = (el, ev) => new Promise(r => el.addEventListener(ev, r, { once: tru
 // Some devices (measured on an iPhone: about half a second) record the canvas picture later than the sound, so captions
 // and lips trail the voice. Measured once per device: a white flash and a beep are sent at the same instant through
 // the export pipeline and looked up in the recorded file. The sound is then delayed by that much.
-const lagFix = () => { const l = +localStorage.cm_lag; return l > 0.12 && l < 1.5 ? l : 0; };   // small lags are left alone
+const lagFix = () => { const l = +localStorage.cm_lag2; return l > 0.12 && l < 1.5 ? l : 0; };   // small lags are left alone
+let warm = false;
 async function measureLag() {
   const ac = audioDest.ac, osc = ac.createOscillator(), g = ac.createGain();
   osc.frequency.value = 1000; g.gain.value = 0; osc.connect(g).connect(audioDest); osc.start();
-  const rec = new MediaRecorder(new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audioDest.stream.getAudioTracks()]), { mimeType: MIME }), chunks = [];
+  const pic = rc.captureStream().getVideoTracks(), rec = new MediaRecorder(new MediaStream([...pic, ...audioDest.stream.getAudioTracks()]), { mimeType: MIME }), chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   const stopped = once(rec, 'stop'), t0 = performance.now();
   // a page sent to the background mid-check records its picture late for that reason alone: such a result is thrown away
@@ -1269,7 +1458,7 @@ async function measureLag() {
     ticks = n;
     t > 2200 ? res() : setTimeout(f, 30, n + 1);
   })(0));
-  cx.restore(); rec.stop(); await stopped; osc.stop();
+  cx.restore(); rec.stop(); await stopped; osc.stop(); pic.forEach(t => t.stop());
   document.removeEventListener('visibilitychange', gone);
   if (away || ticks < 30) throw new Error('the page was not in front during the check');   // ~70 ticks when in front
   const blob = new Blob(chunks, { type: MIME });
@@ -1289,16 +1478,113 @@ async function measureLag() {
   if (beep < 0 || flash < 0) throw new Error('markers not found');
   return flash - beep;   // > 0: the picture is recorded late
 }
+// ---------- fast export ----------
+// The clip's frames are decoded, drawn and encoded as fast as this device can (WebCodecs), instead of being filmed while
+// the video plays: 2 to 3 times faster than real time, no dropped frame, sound and picture in step by construction, and
+// it goes on, slower, while the page is hidden. Anything missing or failing here falls back to the real-time recording below.
+const slow = () => Date.now() - (+localStorage.cm_slow || 0) < 7 * 864e5;   // the page died during a fast export: real time for a week
+let fastOff = slow(), fastFails = 0;   // given up for this file at the second failure: the first may be a passing one (graphics driver reset)
+const RATE = 48000;
+
+// `len` seconds of a file's sound from `at`, or null when there is none
+async function soundWindow(MB, input, at, len, rate) {
+  const track = await soundTrack(MB, input);
+  let out = null;
+  if (track) for await (const { buf, a, z, at: to } of soundPieces(MB, input, track, at, at + len, rate)) {
+    out ??= new AudioBuffer({ length: Math.round(len * rate), numberOfChannels: buf.numberOfChannels, sampleRate: rate });
+    if (z > a) for (let c = 0; c < out.numberOfChannels; c++) out.copyToChannel(buf.getChannelData(c).subarray(a, z), c, to);
+  }
+  return out;
+}
+
+// music volume over the clip, 60 values a second: the same curve as setMusic() draws live
+function musicCurve(voice, rate, vol, duck, dur) {
+  const n = Math.max(2, Math.ceil(dur * 60)), out = new Float32Array(n);
+  for (let i = 0, g = 0; i < n; i++) {
+    const t = i * dur / (n - 1), to = Math.round(t * rate), from = Math.max(0, to - 1024);
+    let s = 0; for (let j = from; j < to; j++) s += (voice[j] || 0) ** 2;
+    const lvl = musicLevel(vol, Math.sqrt(s / Math.max(1, to - from)), duck, t, dur);
+    g += (lvl - g) * (1 - Math.exp(-dur / (n - 1) / (lvl < g ? 0.06 : 0.35)));
+    out[i] = g;
+  }
+  return out;
+}
+
+// the clip's sound, music mixed in: stereo, 48 kHz
+async function clipSound(MB, input, at, len) {
+  const mix = new OfflineAudioContext(2, Math.round(len * RATE), RATE), voice = await soundWindow(MB, input, at, len, RATE);
+  const play = (buffer, to) => { const n = mix.createBufferSource(); n.buffer = buffer; n.connect(to); n.start(); return n; };
+  if (voice) play(voice, mix.destination);
+  if (hasMusic()) {
+    const song = await openMedia(MB, $('#music').files[0]);
+    try {
+      const whole = await song.computeDuration() - await playerZero(song), from = musicWindow(+$('#musicAt').value || 0, len, whole), gain = mix.createGain();
+      const tune = await soundWindow(MB, song, from, Math.min(len, whole), RATE), loud = new Float32Array(voice?.length || 0);
+      if (voice) mixDown(voice, 0, voice.length, loud, 0);
+      gain.gain.setValueCurveAtTime(musicCurve(loud, RATE, $('#musicVol').value / 100, $('#duck').checked, len), 0, len);
+      gain.connect(mix.destination);
+      play(tune, gain).loop = true;   // a song shorter than the clip starts again
+    } finally { song.dispose(); }
+  }
+  return mix.startRendering();
+}
+
+// frames a second of the export: the source's own rate, halved for 50/60 fps; 30 for odd ones (slide shows, screen recordings)
+const clipRate = fps => { const r = fps / Math.max(1, Math.round(fps / 30)); return r >= 20 && r <= 31 ? r : 30; };
+
+// clip m as an MP4 (ArrayBuffer). `job.dead` stops it: nobody waits for it any more
+async function renderFast(m, caps, job, progress) {
+  const MB = await media(), len = m.end - m.start, input = await openMedia(MB, srcFile);
+  let output;
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !await track.canDecode()) throw new Error('picture format not decodable here');
+    const cfg = await track.getDecoderConfig(), cs = cfg.colorSpace;
+    // no colour tags: the player takes small videos for BT.601, the decoder for BT.709 (VP9 and AV1 say theirs in the codec name)
+    if (!cs?.matrix && cfg.codedHeight < 720 && !/^(vp09|av01)/.test(cfg.codec)) cfg.colorSpace = { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: !!cs?.fullRange };
+    const bitrate = SMALL ? 4e6 : 8e6;
+    if (!await MB.canEncodeVideo('avc', { width: rc.width, height: rc.height, bitrate }) || !await MB.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: RATE, bitrate: 160e3 })) throw new Error('no MP4 encoder here');
+    const zero = await playerZero(input);
+    const fps = clipRate((await track.computeFrameRateMetrics()).underlyingFrameRate ?? 30), n = Math.max(1, Math.round(len * fps));
+    const sound = await clipSound(MB, input, m.start, len); alive();
+    output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new MB.BufferTarget() });
+    // The browser's own choice of encoder. The processor's can be faster (6 s against 8 for a 20 s clip on a laptop with an
+    // Intel chip), but it falls to under real time as soon as the window is hidden.
+    const picture = new MB.CanvasSource(rc, { codec: 'avc', bitrate, keyFrameInterval: 2 }), voice = new MB.AudioBufferSource({ codec: 'aac', bitrate: 160e3 });
+    output.addVideoTrack(picture, { frameRate: fps }); output.addAudioTrack(voice);
+    await output.start();
+    const spoken = voice.add(sound).then(() => voice.close()); spoken.catch(() => {});   // awaited below
+    const shown = await track.getFirstTimestamp();   // the sound can start a little before the picture: its first frame waits there
+    const times = Array.from({ length: n }, (_, k) => Math.max(shown, zero + m.start + (k + 0.5) / fps));   // mid-frame: never on the edge of two
+    let k = 0;
+    for await (const frame of new MB.VideoSampleSink(track).samplesAtTimestamps(times)) {
+      if (job.dead) { frame?.close(); throw new Error('stopped'); }
+      if (frame) { draw(cx, frame, m, caps, k / fps); frame.close(); }
+      else if (!k) throw new Error('no picture at the start of the clip');   // later on: the picture ends before the sound, its last frame stays
+      await picture.add(k / fps, 1 / fps); alive(); progress(++k / n);
+    }
+    picture.close(); await spoken; await output.finalize();
+    return output.target.buffer;
+  } catch (e) { output?.cancel().catch(() => {}); throw e; } finally { input.dispose(); }
+}
+
 const MIME = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
 
 // Where a finished clip goes. Desktop Chrome/Edge can ask for a file or a folder; elsewhere the browser downloads it,
 // and phones get a Save / Share button (the share sheet saves to Photos or sends to an app).
 const canPick = !!window.showSaveFilePicker, EXT = MIME?.includes('mp4') ? 'mp4' : 'webm';
-const TOUCH = matchMedia('(pointer:coarse)').matches;
 $('#destBox').hidden = !canPick;
 if (localStorage.cm_dest) $('#dest').value = localStorage.cm_dest;
 $('#dest').onchange = () => localStorage.cm_dest = $('#dest').value;
 const askWhere = () => canPick && $('#dest').value === 'ask';
+
+// clip.mp4, else clip (2).mp4…: a clip of the same name (another video, an earlier run) was overwritten
+async function freeName(dir, name) {
+  for (let k = 1; ; k++) {
+    const n = k > 1 ? name.replace(/\.\w+$/, ` (${k})$&`) : name;
+    try { await dir.getFileHandle(n); } catch { return n; }
+  }
+}
 
 async function exportClip(m, li, dir, withoutCaptions = false) {
   if (busy) return;
@@ -1313,20 +1599,20 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
   const fallback = li.querySelector('.exportNoCaps');
   fallback.hidden = true;
   busy = true; dl.hidden = sh.hidden = true; bar.hidden = false; bar.value = 0;
-  const renderControls = ['layout', 'focus', 'caps', 'capsOn', 'hl', 'cpos', 'lang', 'music', 'musicVol', 'duck'].map(id => $('#' + id));
+  const renderControls = ['mode', 'len', 'count', 'layout', 'focus', 'caps', 'capsOn', 'hl', 'cpos', 'lang', 'music', 'musicVol', 'musicAt', 'duck', 'toPeaks'].map(id => $('#' + id));
   const oldDisabled = renderControls.map(el => el.disabled);
   renderControls.forEach(el => el.disabled = true);
   li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = true);
   // phones only allow sound and unmuted playback that start from the tap itself: start both now, before any waiting
   const audio = audioTrack(); player.pause();
   const primed = rv.play().catch(() => {});
-  const music = hasMusic(), musicAt = Math.max(0, +$('#musicAt').value || 0);
+  const music = hasMusic(), musicAt = musicWindow(+$('#musicAt').value || 0, m.end - m.start, musicDur);
   const mPrimed = music ? musicEl.play().catch(() => {}) : null;   // same rule as the video: unlocked by the tap itself
-  let hold, go, seen, tick, recorder, cancelFrame, handle = null;
+  let hold, go, seen, tick, recorder, cancelFrame, filmed, freeAsr, handle = null;
   const RENDERING = 'Rendering (real time, keep this tab open)…';
   try {
     // the save dialog must also open from the click itself, so the place is chosen first and the file written at the end
-    if (dir) handle = await dir.getFileHandle(name, { create: true });
+    if (dir) handle = await dir.getFileHandle(await freeName(dir, name), { create: true });
     else if (askWhere()) {
       try { handle = await showSaveFilePicker({ suggestedName: name, types: [{ description: 'Video', accept: { ['video/' + EXT]: ['.' + EXT] } }] }); }
       catch (e) { if (e.name === 'AbortError') { msg.textContent = ''; await primed; rv.pause(); return; } }   // dialog cancelled = export cancelled; any other error: plain download
@@ -1346,7 +1632,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
       fallback.hidden = false; fallback.disabled = false;
       const retry = fallback.onclick;
       let skip;
-      const skipped = new Promise(resolve => { skip = () => resolve(null); });
+      const skipped = new Promise(resolve => { skip = () => { m.wordsP = null; resolve(null); }; });   // the job is dropped too: failing later, it wrote over « Done ✓ »
       fallback.onclick = skip;
       try {
         const words = await withStall(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions stopped making progress.');
@@ -1358,22 +1644,42 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
         return false;
       } finally { fallback.onclick = retry; }
     }
+    let data = null;
+    if (!fastOff && EXT === 'mp4') {
+      msg.textContent = 'Rendering…'; crumb('fast');
+      const job = {};
+      try { data = [await withStall(renderFast(m, caps, job, p => bar.value = p), 20000, 'The fast export stopped making progress.')]; }
+      catch (e) { job.dead = true; fastOff = ++fastFails > 1; bar.value = 0; rv.load(); console.warn('fast export unavailable here, recording in real time', e); }
+      finally { uncrumb('fast'); }
+    }
+    if (!data) {
+    // no transcription beside a recording: it froze the picture for a second or two. The one under way ends first, unless it hangs
+    const queued = asrLock; asrLock = new Promise(r => freeAsr = r);
+    await Promise.race([queued, new Promise(r => setTimeout(r, 15000))]);
     // A hidden page gets no video frames to draw while the sound keeps playing: the picture would freeze, the captions
     // drift and the clip overrun. So the export only runs while the page is visible, and waits otherwise.
-    if (document.hidden) {
-      msg.textContent = 'Waiting: show this tab to start the export';
-      await new Promise(res => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); res(); } }));
+    const shown = async () => {
+      while (document.hidden) { msg.textContent = 'Waiting: show this tab to start the export'; await once(document, 'visibilitychange'); }
+    };
+    await shown();
+    // never blocks an export; a failed or timed-out check is not stored, so the next export checks again
+    const check = () => Promise.race([measureLag(), new Promise(r => setTimeout(r, 9000, null))]).catch(() => null);
+    if (!warm) {   // the recorder drops pictures while it starts: without this first try, the clip's opening froze and the check below was wrong
+      msg.textContent = 'Getting the recorder ready…';
+      await check(); warm = true;
     }
-    if (localStorage.cm_lag === undefined) {   // first export on this device
+    if (localStorage.cm_lag2 === undefined) {   // first export on this device (cm_lag: measured on a cold recorder, often wrong)
       msg.textContent = 'Checking picture and sound sync (once)…';
-      // never blocks an export; a failed or timed-out check is not stored, so the next export checks again
-      const lag = await Promise.race([measureLag(), new Promise(r => setTimeout(r, 9000, null))]).catch(() => null);
-      if (lag !== null) { localStorage.cm_lag = lag.toFixed(3); audioDest.delay.delayTime.value = lagFix(); }
+      const lag = await check();
+      if (lag !== null) { localStorage.cm_lag2 = lag.toFixed(3); audioDest.delay.delayTime.value = lagFix(); }
       if (lagFix()) status(`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);   // lagFix() is 0 when lag is null
     }
-    msg.textContent = RENDERING; crumb('render');
     await videoAt(rv, m.start);
-    const stream = new MediaStream([...rc.captureStream(30).getVideoTracks(), ...audio]);
+    if (lagFix()) await new Promise(r => setTimeout(r, lagFix() * 1000));   // the delay line still holds sound from elsewhere in the video
+    await shown();   // the tab may have been left during the check; no other wait from here to the 'seen' listener below
+    msg.textContent = RENDERING; crumb('render');
+    filmed = rc.captureStream().getVideoTracks();   // a picture each time one is drawn: a fixed 30 a second missed up to half of them
+    const stream = new MediaStream([...filmed, ...audio]);
     const rec = recorder = new MediaRecorder(stream, { mimeType: MIME, videoBitsPerSecond: SMALL ? 4e6 : 8e6 }), chunks = [];
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = once(rec, 'stop');
@@ -1389,10 +1695,10 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     if (music) { musicEl.currentTime = musicAt % (musicEl.duration || Infinity); setMusic(0, m.end - m.start); }
     draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
     if (music) musicEl.play().catch(() => {});
-    await Promise.race([once(rv, 'ended'), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
+    await Promise.race([once(rv, 'ended'), new Promise((_, no) => rv.onerror = () => no(new Error('the browser stopped reading the video. Export again. If it stops again, the file is damaged there: move the clip.'))), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
       const step = (now, meta) => {
         const t = (meta?.mediaTime ?? rv.currentTime) - m.start;   // the time of the frame actually shown, so captions match the picture
-        draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start); setMusic(t, m.end - m.start);
+        draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start); setMusic(t, m.end - m.start); alive();   // alive: the transcriptions kept waiting have not stalled
         if (t >= m.end - m.start) res(); else cancelFrame = nextVideoFrame(rv, step);
       };
       cancelFrame = nextVideoFrame(rv, step);
@@ -1403,8 +1709,9 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     cancelFrame?.(); rv.pause();
     if (lagFix()) await new Promise(r => setTimeout(r, lagFix() * 1000));   // let the delayed end of the sound through
     if (rec.state !== 'inactive') rec.stop();
-    await stopped;
-    m.file = new File(chunks, name, { type: 'video/' + EXT });
+    await stopped; data = chunks;
+    }
+    m.file = new File(data, name, { type: 'video/' + EXT }); m.made = `${isPro()}|${!!withoutCaptions}`;
     track('export');
     URL.revokeObjectURL(dl.href);
     dl.href = URL.createObjectURL(m.file); dl.download = name; dl.hidden = false;
@@ -1423,27 +1730,42 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
     return false;
   } finally {
-    cancelFrame?.(); rv.pause();
+    cancelFrame?.(); rv.pause(); rv.onerror = null; freeAsr?.();
     if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch {} }
+    filmed?.forEach(t => t.stop());   // left running, each export slowed down the next ones (6 to 10 pictures a second at the 20th)
     renderControls.forEach((el, i) => el.disabled = oldDisabled[i]);
-    if (handle) (dir ? dir.removeEntry(name) : handle.remove?.())?.catch(() => {});   // export failed: don't leave the empty file behind
+    if (handle) (dir ? dir.removeEntry(handle.name) : handle.remove?.())?.catch(() => {});   // export failed: don't leave the empty file behind
     musicEl.pause(); if (audioDest) audioDest.musicGain.gain.value = 0;   // no music left playing into the next export
     uncrumb('render'); rv.removeEventListener('waiting', hold); rv.removeEventListener('playing', go);
     document.removeEventListener('visibilitychange', seen); rv.removeEventListener('timeupdate', tick);
+    if ($('#notice').textContent === BUSY) $('#notice').hidden = true;
     busy = false; bar.hidden = true; li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = false);
   }
 }
 $('#all').onclick = async () => {
+  if (busy) return;
   let dir;   // one folder for the whole batch instead of a dialog per clip
   if (askWhere() && !noPicture(rv)) { try { dir = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }   // no folder asked for a clip that will be refused
-  for (const m of moments) {
-    if (!await exportClip(m, m.li, dir) || (!isPro() && usedToday() >= CFG.freePerDay)) break;
+  // already exported, unchanged since, with its captions and the same plan: not made (nor counted) twice
+  const done = m => m.file && m.made === `${isPro()}|false`;
+  if (!dir && moments.length && moments.every(done)) status('These clips are all exported already: use the button of each one to get it again.');
+  for (const [i, m] of moments.entries()) {
+    if (done(m)) {
+      try { if (dir) { const w = await (await dir.getFileHandle(await freeName(dir, m.file.name), { create: true })).createWritable(); await w.write(m.file); await w.close(); } }
+      catch (e) { return status('Could not write in this folder: ' + e.message); }
+      continue;
+    }
+    const made = exportClip(m, m.li, dir), next = moments.slice(i + 1).find(x => !done(x));
+    // the next clip's captions are written while this one is made (not on phones, for memory, nor next to a real-time recording)
+    if (next && busy && $('#caps').value === '1' && !PHONE && EXT === 'mp4' && !fastOff && !fastFails && (isPro() || usedToday() + 1 < CFG.freePerDay))
+      ensureWords(m).then(() => busy && !fastOff && !fastFails && ensureWords(next)).catch(() => {});
+    if (!await made || (!isPro() && usedToday() >= CFG.freePerDay)) break;
   }
 };
 
 // ---------- free quota & Pro license ----------
 // ponytail: license gate is client-side, so devtools can bypass it; move export behind a server check if piracy shows up
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date().toLocaleDateString('sv');   // the user's own day (as 2026-12-31): in UTC, 3 new clips came at 1 or 2 a.m. in France
 const usedToday = () => localStorage.cm_day === today() ? +localStorage.cm_n || 0 : 0;
 const bumpUsed = () => { localStorage.cm_n = usedToday() + 1; localStorage.cm_day = today(); };
 const isPro = () => !!localStorage.cm_key;
@@ -1467,7 +1789,10 @@ $('#activate').onclick = async () => {
 };
 // re-check the key weekly so cancelled subscriptions stop working; offline = keep Pro
 if (isPro() && Date.now() - (+localStorage.cm_checked || 0) > 7 * 864e5)
-  validate(localStorage.cm_key).then(ok => { if (ok) localStorage.cm_checked = Date.now(); else { delete localStorage.cm_key; syncPro(); } }).catch(() => {});
+  validate(localStorage.cm_key).then(ok => { if (ok) localStorage.cm_checked = Date.now(); else {
+    $('#key').value = localStorage.cm_key; delete localStorage.cm_key; syncPro();   // said, and the key kept at hand: it works again after a late renewal
+    openPro('Your Pro key is no longer active, so this browser is back on the free plan. If you renewed, press Activate to check it again.');
+  } }).catch(() => {});
 
 function track(ev) { window.goatcounter?.count?.({ path: ev, event: true }); }   // no-op until the counter script has loaded
 function openPro(text) { if (text) $('#proMsg').textContent = text; $('#proDlg').showModal(); }
@@ -1475,24 +1800,26 @@ function syncPro() {
   $('#proBtn').textContent = isPro() ? 'Pro ✓' : 'Go Pro';
   const n = Math.max(0, CFG.freePerDay - usedToday());
   $('#left').textContent = isPro() ? '' : `${n} free export${n === 1 ? '' : 's'} left today`;
+  if (isPro()) $('#proMsg').textContent = 'Pro is active in this browser.';
+  drawPreview();   // the watermark goes as soon as Pro is active
 }
 $('#proBtn').onclick = () => openPro();
 document.querySelectorAll('.buy').forEach(a => {
   const u = CFG.checkout[a.dataset.plan];
   if (u) a.href = u; else a.onclick = e => { e.preventDefault(); alert('Checkout opens soon. Use the free plan meanwhile!'); };
 });
-syncPro();
+syncPro(); addEventListener('focus', syncPro);   // a tab left open overnight still said « 0 free exports left »
 // back from Polar checkout: Polar appends a customer session token we can use to fetch the buyer's key
 const qs = new URLSearchParams(location.search);
 if (qs.has('bought')) {
   history.replaceState(null, '', location.pathname);   // keep the session token out of the address bar and history
-  if (!isPro()) autoActivate(qs.get('customer_session_token'))
+  autoActivate(qs.get('customer_session_token'))   // also when already Pro: going from monthly to lifetime gives a new key
     .catch(() => openPro('Thank you! Your license key is in your purchase email from Polar. Paste it below to unlock Pro.'));
 }
 async function autoActivate(tok) {
   if (!tok) throw new Error('no token');
   const r = await fetch('https://api.polar.sh/v1/customer-portal/license-keys/', { headers: { Authorization: 'Bearer ' + tok } });
-  const key = (await r.json()).items?.find(k => k.status === 'granted')?.key;
+  const keys = (await r.json()).items?.filter(k => k.status === 'granted') || [], key = (keys.find(k => k.key !== localStorage.cm_key) ?? keys[0])?.key;
   if (!key || !await validate(key)) throw new Error('no valid key');
   localStorage.cm_key = key; localStorage.cm_checked = Date.now(); syncPro();
   openPro('Thank you! Pro is active in this browser. Your license key is also in your Polar email, for your other computers.');
@@ -1508,7 +1835,7 @@ $('#caps').addEventListener('change', () => localStorage.removeItem('cm_nocaps')
 const capsOn = $('#capsOn'); capsOn.checked = $('#caps').value === '1';
 capsOn.onchange = () => { $('#caps').value = capsOn.checked ? '1' : '0'; for (const ev of ['input', 'change']) $('#caps').dispatchEvent(new Event(ev, { bubbles: true })); };
 $('#caps').addEventListener('input', () => capsOn.checked = $('#caps').value === '1');
-const navLang = navigator.language.slice(0, 2);   // the model can't auto-detect: preselect the visitor's language
+const loc = navigator.language.split('-')[0], navLang = { fil: 'tl', nb: 'no', jv: 'jw' }[loc] ?? loc;   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
 if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
 window.__cm = { pick, groups, podcastPick, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; }, musicEl, get audioDest() { return audioDest; }, hasMusic };  // test hook
