@@ -4,11 +4,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
 let deferred = null;
+const french = document.documentElement.lang === 'fr';
 
 function installButton(onClick) {
   if (standalone || document.getElementById('installBtn')) return;
   const b = document.createElement('button');
-  b.id = 'installBtn'; b.textContent = 'Install app';
+  b.id = 'installBtn'; b.textContent = french ? 'Installer l’app' : 'Install app';
   b.onclick = onClick;
   const pro = document.getElementById('proBtn');
   pro ? pro.before(b) : document.querySelector('header')?.append(b);
@@ -32,10 +33,10 @@ let inPlay = new URLSearchParams(location.search).get('source') === 'twa' || doc
 try { if (inPlay) sessionStorage.cm_store = 'play'; else inPlay = sessionStorage.cm_store === 'play'; } catch {}   // storage blocked
 if (inPlay) {
   const st = document.createElement('style');
-  st.textContent = '.buy,#pricing,a[href="#pricing"]{display:none!important}';
+  st.textContent = '.buy,#pricing,a[href="#pricing"],a[href*="polar.sh"]{display:none!important}';
   document.head.append(st);
 }
 
 // iPhone / iPad: Safari has no install prompt, so explain the two taps
 if (ios) addEventListener('DOMContentLoaded', () =>
-  installButton(() => alert('To install ClipMill: tap the Share button, then "Add to Home Screen".')));
+  installButton(() => alert(french ? 'Pour installer ClipMill : touche le bouton Partager, puis « Sur l’écran d’accueil ».' : 'To install ClipMill: tap the Share button, then "Add to Home Screen".')));
