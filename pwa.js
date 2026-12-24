@@ -33,7 +33,7 @@ let inPlay = new URLSearchParams(location.search).get('source') === 'twa' || doc
 try { if (inPlay) sessionStorage.cm_store = 'play'; else inPlay = sessionStorage.cm_store === 'play'; } catch {}   // storage blocked
 if (inPlay) {
   const st = document.createElement('style');
-  st.textContent = '.buy,#pricing,a[href="#pricing"],a[href*="polar.sh"]{display:none!important}';
+  st.textContent = '.buy,.upsell,#pricing,a[href="#pricing"],a[href*="polar.sh"]{display:none!important}';
   document.head.append(st);
 }
 

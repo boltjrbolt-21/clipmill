@@ -111,6 +111,8 @@ details{background:var(--card);border:1px solid var(--line);border-radius:12px;p
 summary{cursor:pointer;font-weight:600}
 footer{color:var(--mut);font-size:14px;text-align:center;padding:30px 0 50px}
 dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:16px;padding:24px;max-width:440px}
+.offer{display:block;text-align:center;margin:0 0 10px;padding:12px 16px}.offer small{display:block;font-size:13px;font-weight:400;opacity:.8}
+.msg .upsell{margin-left:6px}
 dialog::backdrop{background:#000a}
 #rv{position:fixed;left:-9999px;top:0;width:4px;height:4px}
 </style>
@@ -195,8 +197,9 @@ dialog::backdrop{background:#000a}
   <div class="cols">
     <div class="panel plan"><h3>Free</h3><div class="price">$0</div><ul><li>3 exported clips a day</li><li>All features</li><li>Small “Made with ClipMill” watermark</li><li>A failed or cancelled export is not counted</li></ul><a class="btn" href="#hero">Try it free</a></div>
     <div class="panel plan best"><h3>Pro</h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">Get Pro</a></div>
-    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>No subscription</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
+    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>Less than 5 months of Pro</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
   </div>
+  <p class="free" style="text-align:center">Card payment secured by Polar. Pro turns on by itself once it is paid, and your license key arrives by e-mail.</p>
 </section>
 
 <section id="faq">
@@ -214,7 +217,11 @@ dialog::backdrop{background:#000a}
 <dialog id="proDlg">
   <h3 style="margin-top:0">ClipMill Pro</h3>
   <p id="proMsg" style="color:var(--mut)">Unlimited clips, no watermark.</p>
-  <p><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">$9 / month</a> <a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">$39 lifetime</a></p>
+  <div id="offers">
+    <a class="btn primary buy offer" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#"><span>Go Pro: $9 / month</span><small>No commitment: cancel by yourself at any time</small></a>
+    <a class="btn buy offer" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#"><span>Pay once: $39, for life</span><small>Less than 5 months of Pro</small></a>
+    <p class="t buy">Card payment secured by Polar, in a new tab: your video stays open here. Pro turns on by itself once it is paid.</p>
+  </div>
   <p style="margin-bottom:6px">Already bought? Paste your license key:</p>
   <div class="row"><input id="key" type="text" aria-label="License key" autocomplete="off" spellcheck="false" placeholder="CLIPMILL-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
   <p id="keyMsg" class="t" role="status"></p>
@@ -1804,6 +1811,10 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     if (!isPro()) bumpUsed();
     syncPro();
     if (withoutCaptions) msg.textContent += T` · no captions`;
+    if (!isPro()) {
+      const b = document.createElement('button'); b.className = 'sm upsell'; b.textContent = T`Remove the watermark`;
+      b.onclick = () => openPro(T`With Pro, this clip exports again without the “Made with ClipMill” watermark, and you make as many as you want.`); msg.append(b);
+    }
     return true;
   } catch (e) {
     console.error(e); msg.textContent = T`Failed: ${e.message || e}`;
@@ -1838,7 +1849,12 @@ $('#all').onclick = async () => {
     // the next clip's captions are written while this one is made (not on phones, for memory, nor next to a real-time recording)
     if (next && busy && $('#caps').value === '1' && !PHONE && EXT === 'mp4' && !fastOff && !fastFails && (isPro() || usedToday() + 1 < CFG.freePerDay))
       ensureWords(m).then(() => busy && !fastOff && !fastFails && ensureWords(next)).catch(() => {});
-    if (!await made || (!isPro() && usedToday() >= CFG.freePerDay)) break;
+    if (!await made) break;
+    if (!isPro() && usedToday() >= CFG.freePerDay) {   // it used to stop here without a word
+      const n = moments.slice(i + 1).filter(m => !done(m)).length;
+      if (n) openPro(T`Your free clips of the day are made. With Pro, the other ${n} export right now, without the watermark.`);
+      break;
+    }
   }
 };
 
@@ -1848,6 +1864,7 @@ const today = () => new Date().toLocaleDateString('sv');   // the user's own day
 const usedToday = () => localStorage.cm_day === today() ? +localStorage.cm_n || 0 : 0;
 const bumpUsed = () => { localStorage.cm_n = usedToday() + 1; localStorage.cm_day = today(); };
 const isPro = () => !!localStorage.cm_key;
+const KEY = /CLIPMILL-[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}/i;
 
 async function validate(key) {
   const r = await fetch('https://api.polar.sh/v1/customer-portal/license-keys/validate', {
@@ -1866,6 +1883,8 @@ $('#activate').onclick = async () => {
     else $('#keyMsg').textContent = T`This key is not valid (or expired).`;
   } catch { $('#keyMsg').textContent = T`Could not reach the license server. Check your connection.`; }
 };
+// a whole key, typed or pasted (even with the e-mail text around it), is checked at once
+$('#key').oninput = e => { const k = KEY.exec(e.target.value); if (k) { e.target.value = k[0]; $('#activate').click(); } };
 $('#dropKey').onclick = () => {   // a shared or sold computer
   $('#key').value = localStorage.cm_key; localStorage.removeItem('cm_key'); $('#proMsg').textContent = PRO;
   $('#keyMsg').textContent = T`Pro is removed from this browser. Your key still works: paste it again any time.`; syncPro();
@@ -1879,12 +1898,13 @@ if (isPro() && Date.now() - (+localStorage.cm_checked || 0) > 7 * 864e5)
 
 function track(ev) { window.goatcounter?.count?.({ path: ev, event: true }); }   // no-op until the counter script has loaded
 const PRO = $('#proMsg').textContent;
-function openPro(text) { if (text) $('#proMsg').textContent = text; $('#proDlg').showModal(); }
+function openPro(text) { if (text) $('#proMsg').textContent = text; if (!$('#proDlg').open) $('#proDlg').showModal(); }
 function syncPro() {
   $('#proBtn').textContent = isPro() ? T`Pro ✓` : T`Go Pro`; $('#dropKey').hidden = !isPro();
   const n = Math.max(0, CFG.freePerDay - usedToday());
   $('#left').textContent = isPro() ? '' : T`${n} free export${n === 1 ? '' : 's'} left today`;
-  if (isPro()) $('#proMsg').textContent = T`Pro is active in this browser.`;
+  $('#offers').hidden = isPro();
+  if (isPro()) $('#proMsg').textContent = T`Pro is active in this browser.` + (moments.some(m => m.file && !m.made.startsWith('true')) ? ' ' + T`Export your clips again: the watermark is gone.` : '');
   drawPreview();   // the watermark goes as soon as Pro is active
 }
 $('#proBtn').onclick = () => openPro();
@@ -1893,14 +1913,15 @@ $('#proBtn').onclick = () => openPro();
 {
   const from = new URLSearchParams(location.search), kept = {};
   try { for (const [k, v] of from) if (/^utm_/.test(k)) sessionStorage[k] = v.slice(0, 80); for (const k in sessionStorage) if (/^utm_/.test(k)) kept[k] = sessionStorage[k]; } catch {}   // storage blocked
-  for (const a of document.querySelectorAll('.buy')) {
+  for (const a of document.querySelectorAll('a.buy')) {
     a.href = CFG.checkout[a.dataset.plan] + '?' + new URLSearchParams({ locale: document.documentElement.lang, ...kept });
     a.target = '_blank'; a.rel = 'noopener';   // the video, hooks and corrections stay open here; back on this tab, Pro is on (syncPro on focus)
   }
 }
 // leaving the page now would lose a clip being made, or hooks and corrections not exported yet
 addEventListener('beforeunload', e => { if (busy || moments.some(m => !m.file && (m.hook || m.captionEdits?.length))) e.preventDefault(); });
-syncPro(); addEventListener('focus', syncPro);   // a tab left open overnight still said « 0 free exports left »
+syncPro(); addEventListener('storage', syncPro);   // paid in the other tab: Pro turns on here too
+addEventListener('focus', syncPro);   // a tab left open overnight still said « 0 free exports left »
 // back from Polar checkout: Polar appends a customer session token we can use to fetch the buyer's key
 const qs = new URLSearchParams(location.search);
 if (qs.has('bought')) {
