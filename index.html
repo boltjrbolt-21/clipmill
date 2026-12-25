@@ -8,14 +8,30 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="theme-color" content="#0d0d10">
 <script src="pwa.js" defer></script>
+<!-- the page's language: ?lang=fr or ?lang=en, else the last choice, else the browser's -->
+<script>
+  let ui = new URLSearchParams(location.search).get('lang');
+  try { ui = ui ? localStorage.cm_ui = ui : localStorage.cm_ui; } catch {}   // storage blocked
+  if ((ui || navigator.language).startsWith('fr')) document.documentElement.lang = 'fr';
+</script>
 <!-- visit counter (GoatCounter: no cookies, no personal data). Path only: the Polar return URL carries a session token that must never leave the page -->
 <script>window.goatcounter = { path: location.pathname + (/[?&]bought/.test(location.search) ? '?bought' : '') };</script>
 <script data-goatcounter="https://clipmill.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 <meta name="description" content="ClipMill turns a long video into captioned 9:16 shorts, without sending the video to a server. Free: 3 clips a day with a small watermark.">
+<link rel="canonical" href="https://boltjrbolt-21.github.io/clipmill/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://boltjrbolt-21.github.io/clipmill/">
+<meta property="og:title" content="ClipMill: long video in, captioned shorts out">
+<meta property="og:description" content="Finds the best moments, writes the captions, exports 9:16 clips. In your browser: no upload, no sign-up, free to try.">
+<meta property="og:image" content="https://boltjrbolt-21.github.io/clipmill/media/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23ffe14d'/><path d='M38 28l34 22-34 22z' fill='%23111'/></svg>">
 <style>
 :root{--bg:#0d0d10;--card:#17171c;--line:#2a2a33;--txt:#f2f2f5;--mut:#9a9aa8;--acc:#ffe14d;--acc2:#ff4d6d}
 *{box-sizing:border-box}
+html{scroll-padding-top:72px}   /* the header stays on top: a section jumped to must not start under it */
 [hidden]{display:none!important}   /* .btn / .row set display, which would otherwise override the hidden attribute */
 body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--acc)}
@@ -23,7 +39,7 @@ header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:
 .logo{font-weight:900;font-size:20px;letter-spacing:-.5px}.logo span{color:var(--acc)}
 header nav{margin-left:auto;display:flex;gap:18px;align-items:center}
 header nav a{color:var(--mut);text-decoration:none}
-@media(max-width:600px){header{position:static;flex-wrap:wrap;gap:8px;padding:10px 16px}header nav{width:100%;margin:0;gap:10px;justify-content:space-between}header nav a{font-size:14px}}
+@media(max-width:600px){html{scroll-padding-top:0}header{position:static;flex-wrap:wrap;gap:8px;padding:10px 16px}header nav{width:100%;margin:0;gap:10px;justify-content:space-between}header nav a{font-size:14px}}
 button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--txt);border-radius:10px;padding:8px 14px;cursor:pointer;text-decoration:none;display:inline-block}
 button:hover,.btn:hover{border-color:#555}
 button:disabled{opacity:.5;cursor:default}
@@ -53,7 +69,7 @@ h1 em{font-style:normal;color:var(--acc)}
 @media(max-width:900px){.grid{grid-template-columns:1fr}
   /* phone: player, waveform, then the moments, settings last (no long scroll past the settings) */
   .grid>.panel:first-child{display:contents}
-  .stage{order:1}#wave{order:2;margin-top:-10px}.grid>.panel:last-child{order:3}
+  .stage{order:1}#wave{order:2;margin-top:-10px}#addClip{order:2;margin-top:-10px;justify-self:start}.grid>.panel:last-child{order:3}
   .settings{order:4;margin-top:0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}}
 .coarse{display:none}
 @media(pointer:coarse){.fine{display:none}.coarse{display:inline}}
@@ -66,6 +82,7 @@ h1 em{font-style:normal;color:var(--acc)}
 .cap{font-size:12px;color:var(--mut);margin-top:4px}
 @media(max-width:700px){#pv{height:220px}.stage{align-items:center}}   /* phone: source and preview stay side by side, so the moments list is not pushed below the fold */
 #wave{width:100%;height:70px;display:block;margin-top:10px;cursor:pointer;border-radius:6px;background:#111}
+#addClip{margin-top:8px}.del{margin-left:auto;padding:2px 8px}
 .settings{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px}
 .settings label{font-size:13px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
 select,input[type=text],input[type=number]{font:inherit;background:#0f0f13;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
@@ -74,7 +91,7 @@ select,input[type=text],input[type=number]{font:inherit;background:#0f0f13;color
 #moments li{background:#101015;border:1px solid var(--line);border-radius:12px;padding:12px}
 #moments li.on{border-color:var(--acc)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.row+.row{margin-top:8px}
+.row+.row,#moments li>*+*{margin-top:8px}
 .score{color:var(--acc);font-weight:700}
 .t{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
 .sm{padding:5px 10px;font-size:14px}
@@ -94,6 +111,8 @@ details{background:var(--card);border:1px solid var(--line);border-radius:12px;p
 summary{cursor:pointer;font-weight:600}
 footer{color:var(--mut);font-size:14px;text-align:center;padding:30px 0 50px}
 dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:16px;padding:24px;max-width:440px}
+.offer{display:block;text-align:center;margin:0 0 10px;padding:12px 16px}.offer small{display:block;font-size:13px;font-weight:400;opacity:.8}
+.msg .upsell{margin-left:6px}
 dialog::backdrop{background:#000a}
 #rv{position:fixed;left:-9999px;top:0;width:4px;height:4px}
 </style>
@@ -101,14 +120,14 @@ dialog::backdrop{background:#000a}
 <body>
 <header>
   <div class="logo">Clip<span>Mill</span></div>
-  <nav><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a>
+  <nav><a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a><a id="langBtn" href="?lang=fr" hreflang="fr" lang="fr" title="En français">FR</a>
   <button id="proBtn" class="primary">Go Pro</button></nav>
 </header>
 <main>
 <section id="hero">
   <h1>Long video in.<br><em>Captioned shorts</em> out.</h1>
   <p class="sub">ClipMill turns a long video into captioned shorts, without sending the video to a server.</p>
-  <p id="notice" hidden></p>
+  <p id="notice" role="alert" hidden></p>
   <label id="drop"><input id="file" type="file" accept="video/*" style="position:absolute;opacity:0;width:1px;height:1px">
     <span class="btn primary cta">Try it free</span>
     <b><span class="fine">or drop a video here</span><span class="coarse">Choose a video on this device</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
@@ -129,6 +148,7 @@ dialog::backdrop{background:#000a}
         <div class="pvbox"><canvas id="pv" width="360" height="640"></canvas><div class="cap" id="pvcap">Export preview</div></div>
       </div>
       <canvas id="wave" title="Loudness. Yellow = detected moments. Click to seek."></canvas>
+      <button id="addClip" class="sm" title="Adds a clip that starts where the video player is">＋ New clip from here</button>
       <div class="settings">
         <label>Find moments by<select id="mode"><option value="peaks" selected>Audio peaks (fast)</option><option value="podcast">Podcast: what's said</option></select></label>
         <label>Clip length<select id="len"><option>20</option><option selected>35</option><option>45</option><option>60</option><option>90</option></select></label>
@@ -138,6 +158,7 @@ dialog::backdrop{background:#000a}
         <p class="t" id="framingStatus" role="status" hidden style="grid-column:1/-1;margin:0"></p>
         <label>Captions<select id="caps"><option value="1">Animated captions</option><option value="0">No captions</option></select></label>
         <label>Speech language<select id="lang"></select></label>
+        <label id="accBox" hidden>Caption accuracy<select id="acc"><option value="">Standard (faster)</option><option value="1">Precise (slower, 410 MB once)</option></select></label>
         <label>Caption color<select id="hl"><option value="#FFE14D">Yellow</option><option value="#4DFF88">Green</option><option value="#FF4D6D">Red</option><option value="#4DC3FF">Blue</option></select></label>
         <label>Caption position<select id="cpos"><option value="0.7">Low</option><option value="0.5">Middle</option><option value="0.3">High</option></select></label>
         <label>Background music <input id="music" type="file" accept="audio/*"></label>
@@ -177,28 +198,36 @@ dialog::backdrop{background:#000a}
   <div class="cols">
     <div class="panel plan"><h3>Free</h3><div class="price">$0</div><ul><li>3 exported clips a day</li><li>All features</li><li>Small “Made with ClipMill” watermark</li><li>A failed or cancelled export is not counted</li></ul><a class="btn" href="#hero">Try it free</a></div>
     <div class="panel plan best"><h3>Pro</h3><div class="price">$9<small>/month</small></div><ul><li>Unlimited clips</li><li>No watermark</li><li>Every future feature</li></ul><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">Get Pro</a></div>
-    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>No subscription</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
+    <div class="panel plan"><h3>Lifetime</h3><div class="price">$39<small> once</small></div><ul><li>Everything in Pro</li><li>Pay once, keep it forever</li><li>Less than 5 months of Pro</li></ul><a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">Buy lifetime</a></div>
   </div>
+  <p class="free" style="text-align:center">Card payment secured by Polar. Pro turns on by itself once it is paid, and your license key arrives by e-mail.</p>
 </section>
 
 <section id="faq">
   <h2>FAQ</h2>
   <details><summary>Why is it so cheap compared to other AI clippers?</summary><p>Other tools upload your video to their servers and pay for every minute they process, so they bill you per minute. ClipMill runs on your own computer, so there is nothing to meter.</p></details>
-  <details><summary>Is my video really not uploaded?</summary><p>Yes. Once the page and the caption model (140 to 210 MB depending on your computer, downloaded once) are loaded, turn off your Wi-Fi: finding moments and exporting still work.</p></details>
+  <details><summary>Is my video really not uploaded?</summary><p>Yes. Once the page and the caption model (140 to 410 MB depending on your computer and your settings, downloaded once) are loaded, turn off your Wi-Fi: finding moments and exporting still work.</p></details>
   <details><summary>Can I use it for clipping campaigns?</summary><p>Yes, that's what it's built for. Always follow each campaign's rules (allowed footage, required tags, disclosure).</p></details>
   <details><summary>What does the free plan include?</summary><p>Every feature, for 3 exported clips a day in this browser. Each free clip carries a small “Made with ClipMill” watermark. An export that fails or that you cancel is not counted. Pro ($9/month) or Lifetime ($39 once) removes the limit and the watermark.</p></details>
+  <details><summary>How do I cancel, or use Pro on another computer?</summary><p>Pro has no commitment: you cancel by yourself in the <a href="https://polar.sh/clipmill/portal" target="_blank" rel="noopener">customer portal</a>, with the e-mail address of your purchase, and keep Pro until the end of the month you paid. Your license key is there too, and in your purchase e-mail: paste it in ClipMill on each of your computers.</p></details>
   <details><summary>What browser do I need?</summary><p>A recent Chrome or Edge on a computer works best (fast captions with WebGPU, MP4 export). There a clip exports two to three times faster than it plays, and goes on (more slowly) while the window is hidden. A browser that can't do that records the clip in real time instead: keep the tab visible while it does. Phones have much less memory, so long videos may not load there, and iPhone support is still being tested: try a short video first.</p></details>
 </section>
-<footer>ClipMill · Your files never leave your device.</footer>
+<footer>ClipMill · Your files never leave your device.<br><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms of use</a> · <a href="https://polar.sh/clipmill/portal" target="_blank" rel="noopener">Manage my subscription</a> · <a href="https://github.com/boltjrbolt-21/clipmill/issues" target="_blank" rel="noopener">Help and bugs</a></footer>
 </main>
 
 <dialog id="proDlg">
   <h3 style="margin-top:0">ClipMill Pro</h3>
   <p id="proMsg" style="color:var(--mut)">Unlimited clips, no watermark.</p>
-  <p><a class="btn primary buy" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#">$9 / month</a> <a class="btn buy" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#">$39 lifetime</a></p>
+  <div id="offers">
+    <a class="btn primary buy offer" data-plan="monthly" data-goatcounter-click="buy-monthly" href="#"><span>Go Pro: $9 / month</span><small>No commitment: cancel by yourself at any time</small></a>
+    <a class="btn buy offer" data-plan="lifetime" data-goatcounter-click="buy-lifetime" href="#"><span>Pay once: $39, for life</span><small>Less than 5 months of Pro</small></a>
+    <p class="t buy">Card payment secured by Polar, in a new tab: your video stays open here. Pro turns on by itself once it is paid.</p>
+  </div>
   <p style="margin-bottom:6px">Already bought? Paste your license key:</p>
-  <div class="row"><input id="key" type="text" placeholder="CLIPMILL-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
-  <p id="keyMsg" class="t"></p>
+  <div class="row"><input id="key" type="text" aria-label="License key" autocomplete="off" spellcheck="false" placeholder="CLIPMILL-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" style="flex:1"><button id="activate" class="primary">Activate</button></div>
+  <p id="keyMsg" class="t" role="status"></p>
+  <p class="t"><a href="https://polar.sh/clipmill/portal" target="_blank" rel="noopener">Find my key or cancel my subscription</a> · <a href="terms.html" target="_blank">Terms of use</a></p>
+  <p><button id="dropKey" class="sm" hidden>Remove Pro from this browser</button></p>
   <form method="dialog"><button>Close</button></form>
 </dialog>
 
@@ -215,8 +244,19 @@ const CFG = {
   freePerDay: 3,
   model: 'onnx-community/whisper-base_timestamped',
   modelLite: 'onnx-community/whisper-tiny_timestamped',   // about half the memory: phones, and devices that ran out of it
+  modelBest: 'onnx-community/whisper-small_timestamped',  // the user's choice (#acc): 16 % of wrong words against 20 % (6 excerpts of French news), up to 2 times slower
 };
 const $ = s => document.querySelector(s);
+// The page is written in English; fr.js holds the French of every sentence ({0}, {1}… = the values in it): T`…` and the
+// text of the page are looked up there. check.mjs fails when one is missing.
+const FR = document.documentElement.lang === 'fr' ? await import('./fr.js').then(m => m.default, () => ({})) : {};
+const T = (s, ...v) => (k => FR[k] ?? k)(s.raw ? s.reduce((a, x, i) => `${a}{${i - 1}}${x}`) : s).replace(/\{(\d)\}/g, (_, i) => v[i]);
+{
+  const texts = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+  for (let n; n = texts.nextNode();) { const k = n.data.trim(); if (FR[k]) n.data = n.data.replace(k, () => FR[k]); }
+  for (const a of ['title', 'placeholder', 'aria-label', 'alt', 'content']) for (const el of document.querySelectorAll(`[${a}]`)) el.setAttribute(a, T(el.getAttribute(a)));
+  if (FR['Go Pro']) Object.assign($('#langBtn'), { textContent: 'EN', href: '?lang=en', hreflang: 'en', lang: 'en', title: 'In English' });
+}
 const SR = 16000;
 // Everything below uses this one. With site data blocked, the first read used to stop the whole page (no video could be
 // chosen, no button worked); with storage full, every export failed on its first write. The page then remembers nothing.
@@ -227,7 +267,8 @@ const localStorage = (() => {
 })();
 let pcm, dur = 0, live = 0, moments = [], z = [], busy = false;   // live: where the sound really ends
 const player = $('#player'), rv = $('#rv'), wave = $('#wave');
-const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const two = n => String(Math.floor(n)).padStart(2, '0');
+const fmt = s => s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(s / 60 % 60)}:${two(s % 60)}`;   // as the player shows it
 const status = t => $('#status').textContent = t;
 const tell = t => { $('#notice').textContent = t; $('#notice').hidden = false; $('#notice').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
 
@@ -252,9 +293,11 @@ const crumb = s => {
 const crumbNow = () => { try { return sessionStorage.cm_step; } catch {} };
 const uncrumb = s => { if (crumbNow() === s) crumb(); };
 const LITE = () => !!localStorage.cm_light;   // set once the normal caption model has run this device out of memory
+const BEST = () => !!localStorage.cm_best && !LITE();   // the precise caption model, chosen in the settings
 
 // the page died during `step`; f = fallbacks already on -> the flag to set (if any) and what to tell the user
 function recovery(step, f) {
+  if (f.best && (step === 'podcast' || step === 'captions')) return { flag: 'cm_best', text: 'The page restarted: the precise captions need more memory than this device has. ClipMill is back to the standard ones. Load your video again.' };
   if (step === 'load') return { text: 'The page restarted while reading your video: it is too heavy for this device. Try a shorter video, or one saved in 1080p instead of 4K.' };
   if (step === 'podcast') return f.lite
     ? { text: 'The page restarted during the Podcast analysis: it needs more memory than this device has. Use Audio peaks here, or a computer.' }
@@ -272,9 +315,9 @@ function recovery(step, f) {
   let died = crumbNow(); crumb();
   if (died && (await navigator.locks?.query().catch(() => {}))?.held.some(l => l.name === sessionStorage.cm_lock)) died = '';
   if (died) {
-    const r = recovery(died, { lite: LITE(), small: !!localStorage.cm_720, touch: TOUCH });
-    if (r.flag) localStorage[r.flag] = Date.now();
-    if (r.text) { $('#notice').textContent = r.text; $('#notice').hidden = false; }
+    const r = recovery(died, { lite: LITE(), best: BEST(), small: !!localStorage.cm_720, touch: TOUCH });
+    if (r.flag) localStorage[r.flag] = r.flag === 'cm_best' ? '' : Date.now();
+    if (r.text) { $('#notice').textContent = T(r.text); $('#notice').hidden = false; }
   }
   addEventListener('pagehide', () => crumb());   // a normal reload or close is not a crash (a killed page never gets this event)
 }
@@ -291,32 +334,39 @@ addEventListener('drop', e => { drop.classList.remove('over'); if (dragsFile(e))
 // it. Seen: a ProRes .mov in Chrome gave 2 moments and a "Done ✓" export of 35 s of sound over one frozen frame, and the
 // free export was counted. Unknown until the metadata is in (iOS may load it only on a tap): "not loaded" is not "no picture".
 const noPicture = v => v.readyState >= 1 && !v.videoWidth;
-const BUSY = 'A clip is being exported. Open the next video when it is done.';
-const NO_PICTURE = "This browser can't show the picture of this video: its format (ProRes, or HEVC on some PCs) isn't supported here, so clips would have no picture. Convert it to MP4 (H.264), or try another browser.";
+const BUSY = T`A clip is being exported. Open the next video when it is done.`;
+const NO_PICTURE = T`This browser can't show the picture of this video: its format (ProRes, or HEVC on some PCs) isn't supported here, so clips would have no picture. Convert it to MP4 (H.264), or try another browser.`;
 
+const unsaved = () => (moments.length ? moments : before).some(m => !m.file && (m.hook || m.captionEdits?.length));
 async function load(f) {
   if (!f) return;
   if (busy) return tell(BUSY);   // not alert(): it would freeze the clip being recorded
   // some systems give no type at all to .mkv or .ts: the name decides then (a dropped .srt must not wipe the clips)
-  if (f.type ? !f.type.startsWith('video/') : !/\.(mkv|webm|mp4|m4v|mov|m?ts|m2ts|3gp|ogv)$/i.test(f.name)) return alert('Please choose a video file.');
+  if (f.type ? !f.type.startsWith('video/') : !/\.(mkv|webm|mp4|m4v|mov|m?ts|m2ts|3gp|ogv)$/i.test(f.name)) return alert(T`Please choose a video file.`);
+  if (unsaved() && !confirm(T`Open another video? The hooks and corrections of the clips you have not exported will be lost.`)) return;
   URL.revokeObjectURL(player.src);
   srcFile = f; fastOff = slow(); fastFails = 0;   // what stopped the last file (its format, say) may not concern this one
   player.src = rv.src = URL.createObjectURL(f);
   $('#studio').hidden = false;
   if (job) { job.cancelled = true; job = null; $('#anal').hidden = true; }   // a new file replaces any analysis still running
   srcWords = srcSegs = null; srcKey = ''; gen++; pcm = null; dur = 0; z = [];
-  moments = before = []; player.ontimeupdate = null; renderList(); drawWave(); status('Reading the audio… (stays on your device)');
+  moments = before = []; player.ontimeupdate = null; renderList(); drawWave(); status(T`Reading the audio… (stays on your device)`);
   $('#notice').hidden = true; $('#modelStatus').hidden = true; crumb('load');
   const source = gen;
   player.onloadedmetadata = player.onerror = () => noPicture(player) ? tell(NO_PICTURE) : $('#studio').scrollIntoView({ behavior: 'smooth' });   // one scroll only: two of them raced
   try {
-    const sound = await readSound(f, p => source === gen && status(`Reading the audio… ${Math.round(p * 100)}% (stays on your device)`));
+    const sound = await readSound(f, p => source === gen && status(T`Reading the audio… ${Math.round(p * 100)}% (stays on your device)`));
     if (source !== gen) return;
     // an end trimmed without re-encoding is still in the file; a length far too short is Firefox misreading a recording made by Chrome
     pcm = player.duration * 10 * SR > sound.length ? sound.subarray(0, player.duration * SR) : sound; dur = pcm.length / SR;
-  } catch {
+  } catch (e) {
     if (source !== gen) return;
-    pcm = null; return status('Could not read the sound of this file. Try an MP4, MOV or WebM with audio.');
+    if (e.message === NO_SOUND && !player.readyState) await mediaReady(player, 'loadedmetadata').catch(() => {});
+    if (source !== gen) return;
+    if (e.message !== NO_SOUND || !(player.duration < 1e5)) return status(T`Could not read the sound of this file. Try an MP4, MOV or WebM with audio.`);
+    // a silent screen recording or gameplay: nothing to listen to, but clips can be cut by hand (it used to be a dead end)
+    pcm = new Float32Array(Math.round(player.duration * SR)); dur = live = player.duration; drawWave();
+    return status(T`This video has no sound, so no moment can be found by ear. Play it and press “＋ New clip from here” where a clip should start.`);
   } finally { if (source === gen) uncrumb('load'); }
   analyse(); detect();
 }
@@ -406,7 +456,7 @@ function mixDown(buf, a, z, out, at) {
 
 // Phone share sheet (Save Video to Photos, TikTok…). iOS opens it only from the tap itself, so nothing is awaited first.
 // iOS can refuse it (NotAllowedError, seen on repeated shares): a silent refusal left the user with nothing.
-const SHARE_FAILED = 'The share sheet did not open. Tap ⬇ Download instead (on iPhone the clip goes to the Files app).';
+const SHARE_FAILED = T`The share sheet did not open. Tap ⬇ Download instead (on iPhone the clip goes to the Files app).`;
 function shareClip(m, li) {
   return navigator.share({ files: [m.file] }).catch(e => { if (e.name !== 'AbortError') li.querySelector('.msg').textContent = SHARE_FAILED; });
 }
@@ -452,19 +502,47 @@ function pick(z, dur, len, n) {
   return out;
 }
 
+// A loudness peak knows nothing of sentences: cut at a fixed distance from it, a clip opened and closed in the middle of a
+// word. The start moves back and the end moves on to the longest pause within reach. Never inwards: a clip asked at 60 s
+// must not fall under the minute some platforms pay for. No pause (music, a crowd): the cut stays where it was.
+const REACH = 2.5;   // seconds
+function toPause(pcm, t, dir, rate = 16000) {
+  const hop = rate / 50, rms = [], n = REACH * 50;   // 20 ms steps, walking away from the clip
+  for (let k = 0; k < n; k++) {
+    const a = Math.round(t * rate) + (dir < 0 ? -(k + 1) : k) * hop; if (a < 0 || a + hop > pcm.length) break;
+    let s = 0; for (let i = a; i < a + hop; i++) s += pcm[i] * pcm[i];
+    rms.push(Math.sqrt(s / hop));
+  }
+  const hush = Math.max(0.002, [...rms].sort((a, b) => b - a)[Math.floor(rms.length / 10)] * 0.2);   // measured: holds with music 12 dB under the voice
+  let best = null;
+  for (let i = 0, from = 0; i <= rms.length; i++) if (!(rms[i] < hush)) { if (i - from >= 6 && !(best?.[1] - best?.[0] >= i - from)) best = [from, i]; from = i + 1; }
+  return best ? t + dir * Math.min(best[1], best[0] + 8) / 50 : t;   // 0.16 s of the pause stays in the clip
+}
+
 function detect() {
-  if (!pcm) return;
+  if (!z.length) return;   // nothing loaded yet, or a video without sound
   $('#fallback').hidden = true;
   if ($('#mode').value === 'podcast') return podcastDetect();
-  moments = keepHooks(moments.length ? moments : before, pick(z, live, +$('#len').value, +$('#count').value).map(m => ({ ...m, hook: '', words: null })));
+  const cut = m => ({ ...m, start: Math.max(0, toPause(pcm, m.start, -1)), end: Math.min(live, toPause(pcm, m.end, 1)) });
+  moments = keepHooks(moments.length ? moments : before, pick(z, live, +$('#len').value, +$('#count').value).map(m => ({ ...cut(m), hook: '', words: null })));
   renderList(); drawWave();
-  status(`${moments.length} moment${moments.length > 1 ? "s" : ""} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
+  status(T`${moments.length} moment${moments.length > 1 ? 's' : ''} found in ${fmt(dur)} of video. Preview, add a hook, export.`);
 }
 $('#len').onchange = $('#count').onchange = $('#mode').onchange = () => !busy && detect();
+const rewrite = m => { m.words = m.wordsP = m.base = null; m.li.querySelector('textarea').hidden = true; showCheck(m); };   // captions to write again
 $('#lang').onchange = () => {   // captions written in the other language are written again, corrections included
-  for (const m of [...moments, ...before]) { m.words = m.wordsP = m.base = null; m.captionEdits = []; m.li.querySelector('textarea').hidden = true; showCheck(m); }
+  for (const m of [...moments, ...before]) { m.captionEdits = []; rewrite(m); }
   if ($('#mode').value === 'podcast' && !busy) detect(); else if (sel) select(sel);
 };
+$('#acc').onchange = () => {   // the other model hears each clip again; what the user corrected by hand stays, and so does a Podcast analysis
+  localStorage.cm_best = $('#acc').value;
+  const old = asrP; asrP = null; asrLock = asrLock.then(() => old).then(t => t?.dispose()).catch(() => {});
+  for (const m of [...moments, ...before]) { m.heard = null; rewrite(m); }
+  if (sel) select(sel);
+};
+// needs a graphics card with half-precision numbers: on the processor, this model takes several minutes a clip
+if (!PHONE && !LITE()) navigator.gpu?.requestAdapter().then(a => { if (a?.features.has('shader-f16')) $('#accBox').hidden = false; }, () => {});
+$('#acc').value = localStorage.cm_best || '';
 
 // whole-source transcript, cached for the session (per file + language) so changing clip length or count is instant
 let srcWords = null, srcSegs = null, srcKey = '', gen = 0;   // gen: bumped per loaded file
@@ -493,7 +571,7 @@ async function podcastDetect() {
   const lang = $('#lang').value, key = `${gen}|${lang}`;
   if (job?.key === key && !job.cancelled) {   // this very analysis is running: the Audio peaks clips looked at meanwhile go, as at its start
     if (moments.length) before = moments;
-    moments = []; renderList(); drawWave(); return status('Listening to the whole video to find what is said… (nothing leaves your device)');
+    moments = []; renderList(); drawWave(); return status(T`Listening to the whole video to find what is said… (nothing leaves your device)`);
   }
   if (job) { job.cancelled = true; job = null; $('#anal').hidden = true; uncrumb('podcast'); }   // it was for another language, or is being stopped
   if (srcKey !== key) {
@@ -501,16 +579,16 @@ async function podcastDetect() {
     if (moments.length) before = moments;
     moments = []; renderList(); drawWave();
     $('#anal').hidden = false; $('#aprog').value = 0;
-    status('Listening to the whole video to find what is said… (nothing leaves your device)'); crumb('podcast');
+    status(T`Listening to the whole video to find what is said… (nothing leaves your device)`); crumb('podcast');
     try {
-      const segs = await transcribeAll(mine, p => { $('#aprog').value = p; if ($('#mode').value === 'podcast') status(`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
+      const segs = await transcribeAll(mine, p => { $('#aprog').value = p; if ($('#mode').value === 'podcast') status(T`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
       if (job !== mine) return;   // another file or language took over meanwhile
-      srcSegs = segs; srcWords = spread(segs); srcKey = key;
+      srcSegs = Object.assign(segs, { best: BEST() }); srcWords = spread(segs); srcKey = key;
     } catch (e) {
       if (job !== mine) return;
       console.error(e);
-      status(mine.cancelled ? 'Podcast analysis cancelled. Run it again (it goes on from where it stopped), or use Audio peaks.'
-        : `Podcast analysis failed (${e.message || e}). The caption model may not have downloaded, or this browser lacks memory for it.`);
+      status(mine.cancelled ? T`Podcast analysis cancelled. Run it again (it goes on from where it stopped), or use Audio peaks.`
+        : T`Podcast analysis failed (${e.message || e}). The caption model may not have downloaded, or this browser lacks memory for it.`);
       $('#fallback').hidden = false;
       return;
     } finally {
@@ -522,9 +600,9 @@ async function podcastDetect() {
   if (r.error) { if (moments.length) before = moments; moments = []; renderList(); drawWave(); status(r.error); $('#fallback').hidden = false; return; }
   moments = keepHooks(moments.length ? moments : before, r.clips.map(c => ({ ...c, hook: '', words: null, podcast: true })));
   renderList(); drawWave();
-  status(`${moments.length} moment${moments.length > 1 ? 's' : ''} picked from what's said (${srcWords.length} words). Ranked by simple text cues: check them before posting.`);
+  status(T`${moments.length} moment${moments.length > 1 ? 's' : ''} picked from what's said (${srcWords.length} words). Ranked by simple text cues: check them before posting.`);
 }
-$('#cancel').onclick = () => { if (job) job.cancelled = true; status('Cancelling after the current 30 s block…'); };
+$('#cancel').onclick = () => { if (job) job.cancelled = true; status(T`Cancelling after the current 30 s block…`); };
 $('#toPeaks').onclick = () => { $('#mode').value = 'peaks'; detect(); };
 
 function drawWave() {
@@ -542,19 +620,55 @@ wave.onclick = e => { if (dur) { player.currentTime = e.offsetX / wave.clientWid
 addEventListener('resize', () => dur && drawWave());
 
 // ---------- list ----------
+const EDIT = T`✎ Captions`, RETRY = T`↻ Retry captions`, WRITING = T`… writing`;
+const number = () => moments.forEach((m, i) => m.li.querySelector('b').textContent = `#${i + 1}`);
+const showTime = m => m.li.querySelector('.t').textContent = `${fmt(m.start)} → ${fmt(m.end)} (${Math.round(m.end - m.start)}s)`;
 function renderList() {
-  const ol = $('#moments'); ol.innerHTML = '';
-  moments.forEach((m, i) => {
+  $('#moments').innerHTML = ''; moments.forEach(addRow); number();
+  sel = null;
+  if (moments[0]) { select(moments[0]); if (player.paused) player.currentTime = moments[0].start; } else drawPreview();
+}
+// clip m now covers start..end of the video; corrections and what was heard stay where they still apply
+function moveClip(m, start, end, seek = true) {
+  if (Math.abs(start - m.start) + Math.abs(end - m.end) < 1e-6) return;
+  m.start = start; m.end = end;
+  m.words = m.wordsP = m.base = null; m.li.querySelector('textarea').hidden = true;
+  if (m.captionEdits?.length && $('#caps').value === '1')
+    ensureWords(m).then(() => { if (m.start === start && m.end === end && sel === m) select(m); }, () => {});
+  showTime(m); drawWave(); stale(m); select(m); if (seek && player.paused) player.currentTime = m.start;
+}
+const SHORTEST = 3, LONGEST = 180;   // seconds: Shorts and Reels stop at 3 min
+// The start (or the end) of clip m set where the player is. Beyond its other end, the clip keeps its length and moves there.
+function trim(m, side, t, dur) {
+  const len = m.end - m.start;
+  if (side === 'in') return t > m.end - SHORTEST || t < m.end - LONGEST ? [Math.min(t, dur - len), Math.min(t, dur - len) + len] : [t, m.end];
+  return t < m.start + SHORTEST || t > m.start + LONGEST ? [Math.max(0, t - len), Math.max(0, t - len) + len] : [m.start, t];
+}
+// a clip of one's own, from where the player is: no detector finds every good moment
+$('#addClip').onclick = () => {
+  if (job) return status(T`Clips can be added once the analysis is over. To add one now, cancel it.`);
+  if (busy || !pcm) return;
+  const start = Math.max(0, Math.min(player.currentTime, dur - $('#len').value));
+  const m = { start, end: Math.min(dur, start + +$('#len').value), hook: '', words: null, mine: true };
+  moments.push(m); addRow(m); number(); drawWave(); select(m); m.li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+};
+function removeClip(m) {
+  if ((m.hook || m.captionEdits?.length) && !confirm(T`Remove this clip and what you typed in it?`)) return;
+  URL.revokeObjectURL(m.li.querySelector('a').href); m.li.remove(); moments.splice(moments.indexOf(m), 1);
+  number(); drawWave(); if (sel === m) { sel = null; moments[0] ? select(moments[0]) : drawPreview(); } else select(sel);
+}
+function addRow(m) {
     const li = document.createElement('li');
-    li.innerHTML = `<div class="row"><b>#${i + 1}</b><span class="score">🔥 ${m.score}</span><span class="t">${fmt(m.start)} → ${fmt(m.end)} (${Math.round(m.end - m.start)}s)</span></div>
-      <div class="row"><button class="sm" data-a="play">▶ Preview</button><button class="sm" data-a="back" title="Move 3s earlier">◀ 3s</button><button class="sm" data-a="fwd" title="Move 3s later">3s ▶</button><button class="sm" data-a="edit" title="Fix words the captions got wrong">✎ Captions</button></div>
-      ${m.why ? `<div class="why">Why: ${m.why}</div>` : ''}
-      <div class="check" data-a="edit" hidden title="Open the captions to fix them"></div>
-      <div class="row"><input type="text" maxlength="80" placeholder="Hook on top, e.g. He did NOT see that coming 😭"></div>
-      <textarea rows="4" hidden spellcheck="false" placeholder="The captions of this clip. Fix any word: its timing is kept."></textarea>
-      <div class="row"><button class="primary sm" data-a="export">Export clip</button><button class="sm exportNoCaps" hidden>Export without captions</button><button class="primary sm" data-a="share" hidden>Save / Share</button><a class="btn sm" hidden>⬇ Download</a><span class="t msg"></span></div>
+    li.innerHTML = `<div class="row"><b></b><span class="score">${m.mine ? T`✂ yours` : '🔥 ' + m.score}</span><span class="t"></span><button class="sm del" data-a="del" title="${T`Remove this clip`}" aria-label="${T`Remove this clip`}">✕</button></div>
+      <div class="row"><button class="sm" data-a="play">${T`▶ Preview`}</button><button class="sm" data-a="back" title="${T`Move 3s earlier`}">◀ 3s</button><button class="sm" data-a="fwd" title="${T`Move 3s later`}">3s ▶</button><button class="sm" data-a="edit" title="${T`Fix words the captions got wrong`}">${EDIT}</button></div>
+      <div class="row"><button class="sm" data-a="in" title="${T`The clip starts where the video player is`}">${T`⇤ Start here`}</button><button class="sm" data-a="out" title="${T`The clip ends where the video player is`}">${T`End here ⇥`}</button></div>
+      ${m.why ? `<div class="why">${T`Why: ${m.why}`}</div>` : ''}
+      <div class="check" data-a="edit" hidden title="${T`Open the captions to fix them`}"></div>
+      <div class="row"><input type="text" maxlength="80" placeholder="${T`Hook on top, e.g. He did NOT see that coming 😭`}"></div>
+      <textarea rows="4" hidden spellcheck="false" placeholder="${T`The captions of this clip. Fix any word: its timing is kept.`}"></textarea>
+      <div class="row"><button class="primary sm" data-a="export">${T`Export clip`}</button><button class="sm exportNoCaps" hidden>${T`Export without captions`}</button><button class="primary sm" data-a="share" hidden>${T`Save / Share`}</button><a class="btn sm" hidden>${T`⬇ Download`}</a><span class="t msg"></span></div>
       <progress max="1" value="0" hidden></progress>`;
-    m.li = li; ol.append(li);
+    m.li = li; $('#moments').append(li); showTime(m);
     li.querySelector('.exportNoCaps').onclick = () => exportClip(m, li, null, true);
     const inp = li.querySelector('input'); inp.value = m.hook;
     inp.oninput = () => { m.hook = inp.value; stale(m); select(m); };
@@ -570,23 +684,16 @@ function renderList() {
       const a = e.target.dataset.a; if (!a || (busy && a !== 'share')) return;
       if (a === 'play') preview(m);
       if (a === 'back' || a === 'fwd') {
-        const d = a === 'back' ? -3 : 3, len = m.end - m.start;
-        const start = Math.max(0, Math.min(dur - len, m.start + d));
-        if (start === m.start) return;
-        m.start = start; m.end = start + len;
-        m.words = m.wordsP = m.base = null; ta.hidden = true;
-        if (m.captionEdits?.length && $('#caps').value === '1') {
-          const windowStart = start;
-          ensureWords(m).then(() => { if (m.start === windowStart && sel === m) select(m); }, () => {});
-        }
-        li.querySelector('.t').textContent = `${fmt(m.start)} → ${fmt(m.end)} (${Math.round(len)}s)`; drawWave();
-        stale(m); select(m); if (player.paused) player.currentTime = m.start;
+        const len = m.end - m.start, start = Math.max(0, Math.min(dur - len, m.start + (a === 'back' ? -3 : 3)));
+        moveClip(m, start, start + len);
       }
+      if (a === 'in' || a === 'out') moveClip(m, ...trim(m, a, Math.min(dur, player.currentTime), dur), false);   // the player stays where it was put
+      if (a === 'del') removeClip(m);
       if (a === 'export') exportClip(m, li);
       if (a === 'edit') {   // show the clip's captions as editable text (written first if needed)
         const btn = li.querySelector('button[data-a=edit]');   // the check line opens the editor too, but keeps its own text
         if (!ta.hidden) { if (e.target === btn) ta.hidden = true; else ta.focus(); return; }
-        select(m); btn.textContent = '… writing';
+        select(m); btn.textContent = WRITING;
         const windowStart = m.start, source = gen;
         ensureWords(m).then(w => {
           if (!w || source !== gen || m.start !== windowStart || !m.li?.isConnected || busy) return;
@@ -594,13 +701,10 @@ function renderList() {
           ta.value = w.map(x => x.w).join(' ');
           ta.hidden = false; select(m); ta.focus();
         }, () => {})   // a failure is shown on the clip (captionsFailed)
-          .finally(() => { if (btn.textContent === '… writing') btn.textContent = '✎ Captions'; });
+          .finally(() => { if (btn.textContent === WRITING) btn.textContent = EDIT; });
       }
       if (a === 'share' && m.file) shareClip(m, li);
     };
-  });
-  sel = null;
-  if (moments[0]) { select(moments[0]); if (player.paused) player.currentTime = moments[0].start; } else drawPreview();
 }
 
 // The model gets numbers and names wrong most often (heard: 2027 → « 2007 », beIN Sports → « Beansport »):
@@ -619,7 +723,7 @@ function showCheck(m) {
   const el = m.li?.querySelector('.check'); if (!el) return;
   const list = m.words ? risky(m.words) : [];
   el.hidden = !list.length;
-  el.textContent = `⚠ Check these words (numbers and names are the usual mistakes): ${list.join(' · ')}`;
+  el.textContent = T`⚠ Check these words (numbers and names are the usual mistakes): ${list.join(' · ')}`;
 }
 
 // the clip changed after its export: the old file must not be offered any more
@@ -627,9 +731,9 @@ function stale(m) {
   const dl = m.li?.querySelector('a'); if (!dl || !dl.href) return;
   URL.revokeObjectURL(dl.href); dl.removeAttribute('href'); dl.hidden = true;
   m.file = null; m.li.querySelector('[data-a=share]').hidden = true;
-  m.li.querySelector('.msg').textContent = 'Changed since the last export. Export again.';
+  m.li.querySelector('.msg').textContent = T`Changed since the last export. Export again.`;
 }
-for (const id of ['layout', 'focus', 'caps', 'hl', 'cpos', 'lang']) $('#' + id).addEventListener('input', () => { moments.forEach(stale); drawPreview(); });
+for (const id of ['layout', 'focus', 'caps', 'hl', 'cpos', 'lang', 'acc']) $('#' + id).addEventListener('input', () => { moments.forEach(stale); drawPreview(); });
 $('#layout').addEventListener('input', () => refreshFraming(sel));
 
 // edited caption text -> caption words. Words left untouched keep their timing; a run of changed words shares the time
@@ -701,6 +805,7 @@ function captionsForWindow(fresh, edits, start, end) {
 // carry the user's work over when clips are re-detected (new length, count or mode): each new clip takes the hook of the
 // old clip it overlaps most, and likewise the corrected captions and what was already heard there (both in source time)
 function keepHooks(olds, news) {
+  const mine = olds.filter(o => o.mine); olds = olds.filter(o => !o.mine);   // the user's own clips stay as they are
   const carry = (has, give) => {
     const left = olds.filter(has);
     for (const n of news) {
@@ -711,14 +816,14 @@ function keepHooks(olds, news) {
   };
   carry(o => o.hook, (n, o) => { n.hook = o.hook; });
   carry(o => o.captionEdits?.length || o.heard, (n, o) => { n.captionEdits = o.captionEdits; n.heard = o.heard; });
-  return news;
+  return [...news, ...mine];
 }
 
 let sel = null;   // the clip shown in the vertical export preview
 function select(m) {
   sel = m; showCheck(m);
   document.querySelectorAll('#moments li').forEach(x => x.classList.toggle('on', x === m.li));
-  $('#pvcap').textContent = `Export preview · clip #${moments.indexOf(m) + 1}`;
+  $('#pvcap').textContent = T`Export preview · clip #${moments.indexOf(m) + 1}`;
   drawPreview(); drawMusic();   // the song window follows the length of the selected clip
   refreshFraming(m);
 }
@@ -726,7 +831,7 @@ function select(m) {
 function preview(m) {
   select(m);
   if ($('#caps').value === '1' && !m.words) {   // captions appear in the preview as soon as they are written
-    $('#pvcap').textContent += ' · writing captions…';
+    $('#pvcap').textContent += T` · writing captions…`;
     const done = () => sel === m && select(m);
     ensureWords(m).then(done, done);
   }
@@ -766,18 +871,19 @@ function asr() {
   const load = (async () => {
     const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1' + (copies ? '?' + copies : ''));   // exact version: cached for good, and never changes under us
     const lite = LITE();   // the light model gets French badly wrong (measured), so it is only the fallback after a crash
-    const gpu = !lite && !PHONE && !!(navigator.gpu && await navigator.gpu.requestAdapter().catch(() => null));
+    const gpu = !lite && !PHONE && await navigator.gpu?.requestAdapter().catch(() => null);
+    const best = BEST() && gpu?.features.has('shader-f16');
     // on the processor the model runs in a worker: on the page itself, one analysis froze every button, Cancel included, to its end
     if (!gpu) env.backends.onnx.wasm.proxy = true;
-    const build = () => pipeline('automatic-speech-recognition', lite ? CFG.modelLite : CFG.model, {
+    const build = () => pipeline('automatic-speech-recognition', best ? CFG.modelBest : lite ? CFG.modelLite : CFG.model, {
       device: gpu ? 'webgpu' : 'wasm',
-      // the encoder stays full precision everywhere: a quantized one garbles the text and the word timings (measured)
-      dtype: { encoder_model: 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
+      // the encoder is never quantized: that garbles the text and the word timings (measured). Half precision suits the precise model (410 MB instead of 590, a third faster), never the standard one: every word came out wrong
+      dtype: { encoder_model: best ? 'fp16' : 'fp32', decoder_model_merged: gpu ? 'q4' : 'q8' },
       progress_callback: p => {
         alive();
         if (!active || source !== gen || p.status !== 'progress' || !Number.isFinite(p.progress)) return;
         progress.hidden = false;
-        progress.textContent = `Downloading caption model (once): ${Math.round(p.progress)}%`;
+        progress.textContent = T`Downloading caption model (once): ${Math.round(p.progress)}%`;
       },
     });
     // one small file refused by the server is enough to fail the whole model (seen often): what did arrive is kept, ask again for the rest
@@ -799,7 +905,8 @@ function asr() {
 
 async function transcribe(m, wanted, language) {
   const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
-  const known = srcKey === `${gen}|${language}` ? knownSentences(srcSegs, m.start, m.end) : null;
+  if (!audio.some(v => Math.abs(v) > 0.002)) return [];   // pure silence: nothing to download a model for, and it would make words up
+  const known = srcKey === `${gen}|${language}` && srcSegs.best === BEST() ? knownSentences(srcSegs, m.start, m.end) : null;
   const t = await asr();
   return wordsOf(t, audio, language, wanted, known);
 }
@@ -832,12 +939,12 @@ function ensureWords(m) {
 
 // Captions could not be written for clip m: say so on the clip until they are, make ✎ the retry, and keep the export
 // without captions one click away. Seen: with Hugging Face unreachable, ✎ Captions just went back to normal, silently.
-const NO_CAPS = 'Captions are unavailable';
+const NO_CAPS = T`Captions are unavailable`;
 function captionsFailed(m, e) {
   if (!m.li?.isConnected) return;
   console.warn('captions failed', e);
-  m.li.querySelector('.msg').textContent = `${NO_CAPS}: ${e.download ? 'the caption model did not download (check the connection)' : 'the transcription failed'}. Retry, or export without captions.`;
-  m.li.querySelector('button[data-a=edit]').textContent = '↻ Retry captions';
+  m.li.querySelector('.msg').textContent = T`${NO_CAPS}: ${e.download ? T`the caption model did not download (check the connection)` : T`the transcription failed`}. Retry, or export without captions.`;
+  m.li.querySelector('button[data-a=edit]').textContent = RETRY;
   m.li.querySelector('.exportNoCaps').hidden = false;
 }
 function captionsBack(m) {   // written after all: the failure note goes
@@ -845,7 +952,7 @@ function captionsBack(m) {   // written after all: the failure note goes
   if (!msg?.textContent.startsWith(NO_CAPS)) return;
   msg.textContent = ''; m.li.querySelector('.exportNoCaps').hidden = true;
   const btn = m.li.querySelector('button[data-a=edit]');
-  if (btn.textContent === '↻ Retry captions') btn.textContent = '✎ Captions';
+  if (btn.textContent === RETRY) btn.textContent = EDIT;
 }
 
 // Words heard over [start, end), in source time. What the clip already heard is kept, so a ◀ 3 s / 3 s ▶ shift only
@@ -855,8 +962,8 @@ async function hear(heard, start, end, wanted) {
   const lang = $('#lang').value;
   const part = async (s, e) => ({ lang, s, e, words: (await transcribe({ start: s, end: e }, wanted, lang)).map(w => ({ ...w, s: w.s + s, e: w.e + s })) });
   if (!heard || heard.lang !== lang || heard.e <= start || heard.s >= end) return part(start, end);
-  if (start < heard.s - 0.1) heard = joinHeard(await part(start, heard.s + CTX), heard);
-  if (end > heard.e + 0.1) heard = joinHeard(heard, await part(heard.e - CTX, end));
+  if (start < heard.s - 0.1) heard = joinHeard(await part(start, Math.min(heard.e, heard.s + CTX)), heard);
+  if (end > heard.e + 0.1) heard = joinHeard(heard, await part(Math.max(heard.s, heard.e - CTX), end));
   return heard;
 }
 
@@ -893,10 +1000,16 @@ async function wordsOf(t, audio, language, wanted, known) {
   const ask = (a, mode) => asrRaw(t, a, mode, language, wanted);
   let words = await blockwise(audio, 20, 3, a => ask(a, 'word'), joinBlocks);
   const segs = known ?? await blockwise(audio, BLOCK, OVERLAP, a => ask(a, 'seg'), mergeSentenceBlocks);
+  const redo = async (g, around) => {
+    const s0 = Math.max(0, g.s - around), e0 = Math.min(audio.length / SR, g.e + 1);
+    return (await ask(audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
+  };
   for (const g of runs(missing(segs, words))) {
-    const s0 = Math.max(0, g.s - 1), e0 = Math.min(audio.length / SR, g.e + 1);   // 1 s around it: the neighbours' words must not be cut
-    const again = (await ask(audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
-    words = patchWords(words, g, again);
+    const again = await redo(g, 1);   // 1 s around it: the neighbours' words must not be cut
+    // The pause that stopped the model can be in this stretch too: then each sentence alone, from its very start (seen: all the
+    // words of a 20 s clip spread evenly, up to 1.7 s away from the voice)
+    if (g.parts.length > 1 && missing([g], again).length) for (const p of g.parts) words = patchWords(words, p, await redo(p, 0));
+    else words = patchWords(words, g, again);
   }
   return words;
 }
@@ -930,7 +1043,7 @@ function runs(segs) {
   const out = [];
   for (const g of segs) {
     const p = out.at(-1);
-    if (p && g.s - p.e < 1 && g.e - p.s <= 25) { p.e = g.e; p.w += ' ' + g.w; } else out.push({ ...g });
+    if (p && g.s - p.e < 1 && g.e - p.s <= 25) { p.e = g.e; p.w += ' ' + g.w; p.parts.push(g); } else out.push({ ...g, parts: [g] });
   }
   return out;
 }
@@ -976,21 +1089,49 @@ function joinWords(words) {
   return out;
 }
 
+// What the model writes for a sound that is not speech, [Music] or (upbeat | music), is not a caption (seen burned into a clip)
+function spoken(out) {
+  const kept = [];
+  for (let i = 0; i < out.length; i++) {
+    const w = out[i].w.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]+\*|[♪♫]/g, '').trim();
+    const close = /^[[(]/.test(w) ? out.slice(i + 1, i + 6).findIndex(x => /[\])]/.test(x.w)) : -1;
+    if (close >= 0) i += close + 1; else if (w) kept.push({ ...out[i], w });
+  }
+  return kept;
+}
+
 // audio (at most 30 s) -> 'word': [{w, s, e}] one per word; 'seg': [{w: sentence text, s, e}] one per sentence.
 // Times are relative to the start of `audio`.
 async function asrNow(t, audio, mode, language) {
   const d = audio.length / SR;
   // The model can loop on a phrase until its limit (seen: 5 s of speech, 25 s of work): nobody says 20 tokens a second (Hindi
-  // or Thai come closest), so the limit follows the length. Every token is a sign of progress for withStall.
-  const opt = { language, task: 'transcribe', max_new_tokens: Math.min(440, Math.ceil(d * 20) + 20), streamer: { put: alive, end() {} } };
+  // or Thai come closest), so the limit follows the length. And 10 tokens in a row are never written twice: « c'est le plus grand » filled the
+  // captions of a clip (143 wrong words, 7 since). Every token is a sign of progress for withStall.
+  const opt = { language, task: 'transcribe', max_new_tokens: Math.min(440, Math.ceil(d * 20) + 20), no_repeat_ngram_size: 10, streamer: { put: alive, end() {} } };
   if (mode === 'word') {
     try {
       const r = await t(audio, { ...opt, return_timestamps: 'word' });
-      return joinWords(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.w));
+      return joinWords(spoken(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.s < d)));   // timed after the end of the sound: made up
     } catch (e) { console.warn('word timestamps failed, falling back to sentences', e); return spread(await asrNow(t, audio, 'seg', language)); }
   }
   const r = await t(audio, { ...opt, return_timestamps: true });
-  return r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0] ?? 0, e: Math.min(d, c.timestamp[1] ?? d) })).filter(x => x.w);
+  const out = r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0] ?? 0, e: Math.min(d, c.timestamp[1] ?? d) })).filter(x => x.w);
+  // When a clip opens on the end of a sentence followed by a pause, the model can stop right there, in both modes (seen: 1 s
+  // heard out of 20, a clip with 4 words of captions). Like Whisper's own long-audio loop, go on from the last sentence.
+  const last = out.at(-1)?.e;
+  if (last && soundAfter(audio, last) >= 2)
+    for (const g of await asrNow(t, audio.subarray(Math.floor(last * SR)), mode, language))
+      if (g.w.split(/\s+/).length > (g.e - g.s) * 0.8) out.push({ w: g.w, s: g.s + last, e: g.e + last });   // a few words over a long stretch: made up on music
+  return spoken(out);
+}
+
+// seconds of sound after `from` about as loud as what comes before it (music alone is usually lower than a voice)
+function soundAfter(audio, from) {
+  const cut = Math.floor(from * SR), hop = SR / 2;
+  const rms = (a, z) => { let s = 0; for (let i = a; i < z; i++) s += audio[i] * audio[i]; return Math.sqrt(s / Math.max(1, z - a)); };
+  const loud = Math.max(0.003, rms(0, cut) * 0.3);
+  let n = 0; for (let i = cut; i + hop <= audio.length; i += hop) if (rms(i, i + hop) > loud) n++;
+  return n / 2;
 }
 
 // words -> on-screen groups of up to 3 words, cut at punctuation or pauses
@@ -1065,35 +1206,38 @@ function sentences(words) {
 }
 
 // one candidate (a run of sentences) -> {score, why}; loudness (mean z) only breaks near-ties
+function says(words, text) {   // whole words: for \b an accent ends the word (« vérité » was never found, « béton » counted as « ton »)
+  return new RegExp(`(^|[^\\p{L}\\p{N}])(${words})(?![\\p{L}\\p{N}])`, 'u').test(text);
+}
 function scoreClip(sents, loud) {
   const first = sents[0].text.toLowerCase(), last = sents.at(-1), lastT = last.text.toLowerCase();
   const d = last.e - sents[0].s, words = sents.reduce((a, x) => a + x.n, 0);
   const pts = [];
   const add = (p, why) => pts.push({ p, why });
-  if (/\?["»”]?$/.test(first)) add(12, 'opens with a question');
-  if (/\b(secret|never|nobody|mistake|truth|biggest|worst|best|why|how|jamais|personne|erreur|vérité|pourquoi|comment|pire|meilleur)\b/.test(first)) add(8, 'strong opening line');
-  if (/\b(you|your|vous|tu|ton|ta|tes)\b/.test(first)) add(4, 'speaks to the viewer');
-  if (/\d/.test(first)) add(3, 'concrete number');
-  if (sents[0].n >= 4 && sents[0].n <= 14) add(3, 'short, punchy start');
-  if (/^(and|but|so|because|or|then|that|this|it|he|she|they|which|et|mais|donc|parce|ou|alors|ça|cela|il|elle|ils|elles)\b/.test(first)) add(-15, 'starts mid-thought');
-  if (/\b(as i said|like i said|like i mentioned|as we said|comme je disais|comme je l'ai dit|comme on a dit)\b/.test(first)) add(-10, 'refers back to earlier');
-  if (/^(um+|uh+|euh+|hm+|bon|ok|okay|yeah|ouais)\b|welcome back|subscribe|today we|bienvenue|abonnez/.test(first)) add(-12, 'slow intro');
-  if (last.end) add(8, 'ends on a full sentence');
-  if (/\b(that's why|that is why|the point is|the lesson|bottom line|the key is|c'est pour ça|au final|la clé|en gros|voilà pourquoi)\b/.test(lastT)) add(10, 'lands a clear point');
-  if (/\b(and|but|so|or|et|mais|donc|ou)[.,]?$/.test(lastT)) add(-10, 'cuts off mid-idea');
+  if (/\?["»”]?$/.test(first)) add(12, T`opens with a question`);
+  if (says('secret|never|nobody|mistake|truth|biggest|worst|best|why|how|jamais|personne|erreur|vérité|pourquoi|comment|pire|meilleur', first)) add(8, T`strong opening line`);
+  if (says('you|your|vous|tu|ton|ta|tes', first)) add(4, T`speaks to the viewer`);
+  if (/\d/.test(first)) add(3, T`concrete number`);
+  if (sents[0].n >= 4 && sents[0].n <= 14) add(3, T`short, punchy start`);
+  if (/^(and|but|so|because|or|then|that|this|it|he|she|they|which|et|mais|donc|parce|ou|alors|ça|cela|il|elle|ils|elles)\b/.test(first)) add(-15, T`starts mid-thought`);
+  if (/\b(as i said|like i said|like i mentioned|as we said|comme je disais|comme je l'ai dit|comme on a dit)\b/.test(first)) add(-10, T`refers back to earlier`);
+  if (/^(um+|uh+|euh+|hm+|bon|ok|okay|yeah|ouais)\b|welcome back|subscribe|today we|bienvenue|abonnez/.test(first)) add(-12, T`slow intro`);
+  if (last.end) add(8, T`ends on a full sentence`);
+  if (says("that's why|that is why|the point is|the lesson|bottom line|the key is|c'est pour ça|au final|la clé|en gros|voilà pourquoi", lastT)) add(10, T`lands a clear point`);
+  if (/\b(and|but|so|or|et|mais|donc|ou)[.,]?$/.test(lastT)) add(-10, T`cuts off mid-idea`);
   const wps = words / Math.max(d, 1);
-  if (wps < 1.2) add(-15, 'little speech');
-  else if (wps > 4.5) add(-12, 'transcript looks garbled');   // nobody talks that fast: Whisper looping on a phrase
-  else if (wps >= 2) add(4, `dense speech (${wps.toFixed(1)} words/s)`);
+  if (wps < 1.2) add(-15, T`little speech`);
+  else if (wps > 4.5) add(-12, T`transcript looks garbled`);   // nobody talks that fast: Whisper looping on a phrase
+  else if (wps >= 2) add(4, T`dense speech (${wps.toFixed(1)} words/s)`);
   const score = 50 + pts.reduce((a, x) => a + x.p, 0) + Math.max(-2, Math.min(2, loud || 0)) * 0.5;
   const why = pts.filter(x => x.p > 0).sort((a, b) => b.p - a.p).slice(0, 2).map(x => x.why);
   const warn = pts.filter(x => x.p < 0).sort((a, b) => a.p - b.p).slice(0, 1).map(x => '⚠ ' + x.why);
-  return { score, why: [...why, ...warn].join(' · ') || 'complete sentences' };
+  return { score, why: [...why, ...warn].join(' · ') || T`complete sentences` };
 }
 
 // source words + loudness z (0.5 s steps) -> best non-overlapping clips cut on sentence boundaries
 function podcastPick(words, z, dur, len, n) {
-  if (words.length < 25) return { error: `Not enough speech for Podcast mode (${words.length} words understood). It needs people talking; music or gameplay works better with Audio peaks.` };
+  if (words.length < 25) return { error: T`Not enough speech for Podcast mode (${words.length} words understood). It needs people talking; music or gameplay works better with Audio peaks.` };
   const sents = sentences(words), target = Math.min(60, Math.max(20, len));
   const lo = Math.min(target, Math.max(20, target * 0.7)), hi = Math.min(60, target * 1.3);
   const zAt = (s, e) => { let a = 0, c = 0; for (let i = Math.floor(s * 2); i <= Math.ceil(e * 2) && i < z.length; i++) { a += z[i]; c++; } return c ? a / c : 0; };
@@ -1109,7 +1253,7 @@ function podcastPick(words, z, dur, len, n) {
         cands.push({ start, end, ...r });
       }
     }
-  if (!cands.length) return { error: `No ${Math.round(lo)}–${Math.round(hi)} s stretch of complete sentences found. Try another clip length, or Audio peaks.` };
+  if (!cands.length) return { error: T`No ${Math.round(lo)}–${Math.round(hi)} s stretch of complete sentences found. Try another clip length, or Audio peaks.` };
   cands.sort((a, b) => b.score - a.score);
   const clips = [];
   for (const c of cands) {
@@ -1241,12 +1385,12 @@ function refreshFraming(m) {
   if (!active) return;
   if (m.framing?.status === 'cancelled') m.framing = null;
   const state = framingFor(m);
-  el.textContent = 'Finding faces on this device…';
+  el.textContent = T`Finding faces on this device…`;
   state.promise.then(() => {
     if (sel !== m || m.framing !== state || $('#layout').value !== 'face') return;
     if (state.status === 'cancelled') { m.framing = null; return; }
-    el.textContent = state.status === 'ready' ? 'Face framing ready · use Fill (crop) to override.'
-      : state.status === 'empty' ? 'No face found. Using manual crop focus.' : 'Face tracking unavailable. Using manual crop focus.';
+    el.textContent = state.status === 'ready' ? T`Face framing ready · use Fill (crop) to override.`
+      : state.status === 'empty' ? T`No face found. Using manual crop focus.` : T`Face tracking unavailable. Using manual crop focus.`;
     drawPreview();
   });
 }
@@ -1361,7 +1505,7 @@ $('#music').onchange = async e => {
     musicDur = a.length / 8000; musicPeaks = [];
     for (let i = 0; i < a.length; i += 400) { let s = 0; const e2 = Math.min(i + 400, a.length); for (let j = i; j < e2; j++) s += a[j] * a[j]; musicPeaks.push(Math.sqrt(s / (e2 - i))); }
     $('#musicAt').max = musicDur;
-  } catch { if (f !== $('#music').files[0]) return; musicDur = 0; $('#musicSpan').textContent = 'Could not read this audio file.'; }
+  } catch { if (f !== $('#music').files[0]) return; musicDur = 0; e.target.value = ''; $('#musicSpan').textContent = T`Could not read this audio file.`; return; }   // not kept: every fast export would fail on it
   drawMusic();
 };
 ['musicVol', 'duck'].forEach(id => $('#' + id).onchange = () => moments.forEach(stale));
@@ -1380,7 +1524,7 @@ function drawMusic(play = -1) {
     c.fillStyle = x >= x0 && x < x1 ? '#ffe14d' : '#5a5a66'; c.fillRect(x, (h - bh) / 2, 1, bh);   // the part used is yellow
   }
   if (play >= 0) { c.fillStyle = '#ffe14d'; c.fillRect(play / musicDur * w, 0, 2 * devicePixelRatio, h); }
-  $('#musicSpan').textContent = `Uses ${fmt(at)} → ${fmt(at + len)} of ${fmt(musicDur)}`;
+  $('#musicSpan').textContent = T`Uses ${fmt(at)} → ${fmt(at + len)} of ${fmt(musicDur)}`;
 }
 function pickMusic(e) {
   if (busy) return;   // the clip being made keeps the part it started with
@@ -1392,12 +1536,12 @@ $('#musicWave').onpointerdown = e => { if (!musicDur) return; $('#musicWave').se
 $('#musicWave').onpointermove = e => { if (e.buttons && musicDur) pickMusic(e); };
 $('#musicAt').oninput = e => { e.target.value = musicWindow(+e.target.value, clipLen(), musicDur).toFixed(1); moments.forEach(stale); drawMusic(); };
 $('#musicPlay').onclick = () => {
-  if (!musicPrev.paused) { musicPrev.pause(); $('#musicPlay').textContent = '▶ Listen'; drawMusic(); return; }
+  if (!musicPrev.paused) { musicPrev.pause(); $('#musicPlay').textContent = T`▶ Listen`; drawMusic(); return; }
   const at = musicWindow(+$('#musicAt').value, clipLen(), musicDur); prevStop = at + clipLen();
-  musicPrev.currentTime = at; musicPrev.volume = 0.8; musicPrev.play().catch(() => {}); $('#musicPlay').textContent = '■ Stop';
+  musicPrev.currentTime = at; musicPrev.volume = 0.8; musicPrev.play().catch(() => {}); $('#musicPlay').textContent = T`■ Stop`;
   (function f() {
     if (musicPrev.paused) return;
-    if (musicPrev.currentTime >= prevStop || musicPrev.ended) { musicPrev.pause(); $('#musicPlay').textContent = '▶ Listen'; drawMusic(); return; }
+    if (musicPrev.currentTime >= prevStop || musicPrev.ended) { musicPrev.pause(); $('#musicPlay').textContent = T`▶ Listen`; drawMusic(); return; }
     drawMusic(musicPrev.currentTime); requestAnimationFrame(f);
   })();
 };
@@ -1589,17 +1733,17 @@ async function freeName(dir, name) {
 async function exportClip(m, li, dir, withoutCaptions = false) {
   if (busy) return;
   if (!MIME || typeof rc.captureStream !== 'function') {
-    li.querySelector('.msg').textContent = 'This browser cannot export video. Try an updated Safari or Chrome.';
+    li.querySelector('.msg').textContent = T`This browser cannot export video. Try an updated Safari or Chrome.`;
     return;
   }
   if (noPicture(rv)) { li.querySelector('.msg').textContent = NO_PICTURE; return; }   // before any dialog, nothing counted
-  if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
+  if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(T`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a'), sh = li.querySelector('[data-a=share]');
-  const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(':', 'm')}.${EXT}`;
+  const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(/:(\d+)$/, 'm$1').replace(':', 'h')}.${EXT}`;
   const fallback = li.querySelector('.exportNoCaps');
   fallback.hidden = true;
   busy = true; dl.hidden = sh.hidden = true; bar.hidden = false; bar.value = 0;
-  const renderControls = ['mode', 'len', 'count', 'layout', 'focus', 'caps', 'capsOn', 'hl', 'cpos', 'lang', 'music', 'musicVol', 'musicAt', 'duck', 'toPeaks'].map(id => $('#' + id));
+  const renderControls = ['mode', 'len', 'count', 'layout', 'focus', 'caps', 'capsOn', 'hl', 'cpos', 'lang', 'acc', 'music', 'musicVol', 'musicAt', 'duck', 'toPeaks'].map(id => $('#' + id));
   const oldDisabled = renderControls.map(el => el.disabled);
   renderControls.forEach(el => el.disabled = true);
   li.querySelectorAll('button,input,textarea').forEach(b => b.disabled = true);
@@ -1609,7 +1753,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
   const music = hasMusic(), musicAt = musicWindow(+$('#musicAt').value || 0, m.end - m.start, musicDur);
   const mPrimed = music ? musicEl.play().catch(() => {}) : null;   // same rule as the video: unlocked by the tap itself
   let hold, go, seen, tick, recorder, cancelFrame, filmed, freeAsr, handle = null;
-  const RENDERING = 'Rendering (real time, keep this tab open)…';
+  const RENDERING = T`Rendering (real time, keep this tab open)…`;
   try {
     // the save dialog must also open from the click itself, so the place is chosen first and the file written at the end
     if (dir) handle = await dir.getFileHandle(await freeName(dir, name), { create: true });
@@ -1620,7 +1764,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     await primed; rv.pause();
     if (music) { await mPrimed; musicEl.pause(); }
     if ($('#layout').value === 'face') {
-      msg.textContent = 'Preparing face framing on this device…';
+      msg.textContent = T`Preparing face framing on this device…`;
       if (m.framing?.status === 'cancelled') m.framing = null;
       let framing = framingFor(m);
       await framing.promise;
@@ -1628,25 +1772,26 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     }
     let caps = null;
     if (!withoutCaptions && $('#caps').value === '1') {
-      msg.textContent = 'Writing captions…';
+      msg.textContent = T`Writing captions…`;
       fallback.hidden = false; fallback.disabled = false;
       const retry = fallback.onclick;
       let skip;
       const skipped = new Promise(resolve => { skip = () => { m.wordsP = null; resolve(null); }; });   // the job is dropped too: failing later, it wrote over « Done ✓ »
       fallback.onclick = skip;
+      const since = Date.now(), clock = setInterval(() => msg.textContent = T`Writing captions…` + ` ${Math.round((Date.now() - since) / 1000)} s`, 1000);   // over a minute with the precise model: a still message looked stuck
       try {
         const words = await withStall(Promise.race([ensureWords(m), skipped]), CAPTION_WAIT, 'Captions stopped making progress.');
         if (words) { caps = groups(words); showCheck(m); }
         else withoutCaptions = true;
         fallback.hidden = true;
       } catch {
-        if (!msg.textContent.startsWith(NO_CAPS)) msg.textContent = `${NO_CAPS}. Retry, or export without captions.`;   // keep captionsFailed's reason
+        if (!msg.textContent.startsWith(NO_CAPS)) msg.textContent = T`${NO_CAPS}. Retry, or export without captions.`;   // keep captionsFailed's reason
         return false;
-      } finally { fallback.onclick = retry; }
+      } finally { fallback.onclick = retry; clearInterval(clock); }
     }
     let data = null;
     if (!fastOff && EXT === 'mp4') {
-      msg.textContent = 'Rendering…'; crumb('fast');
+      msg.textContent = T`Rendering…`; crumb('fast');
       const job = {};
       try { data = [await withStall(renderFast(m, caps, job, p => bar.value = p), 20000, 'The fast export stopped making progress.')]; }
       catch (e) { job.dead = true; fastOff = ++fastFails > 1; bar.value = 0; rv.load(); console.warn('fast export unavailable here, recording in real time', e); }
@@ -1659,20 +1804,20 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     // A hidden page gets no video frames to draw while the sound keeps playing: the picture would freeze, the captions
     // drift and the clip overrun. So the export only runs while the page is visible, and waits otherwise.
     const shown = async () => {
-      while (document.hidden) { msg.textContent = 'Waiting: show this tab to start the export'; await once(document, 'visibilitychange'); }
+      while (document.hidden) { msg.textContent = T`Waiting: show this tab to start the export`; await once(document, 'visibilitychange'); }
     };
     await shown();
     // never blocks an export; a failed or timed-out check is not stored, so the next export checks again
     const check = () => Promise.race([measureLag(), new Promise(r => setTimeout(r, 9000, null))]).catch(() => null);
     if (!warm) {   // the recorder drops pictures while it starts: without this first try, the clip's opening froze and the check below was wrong
-      msg.textContent = 'Getting the recorder ready…';
+      msg.textContent = T`Getting the recorder ready…`;
       await check(); warm = true;
     }
     if (localStorage.cm_lag2 === undefined) {   // first export on this device (cm_lag: measured on a cold recorder, often wrong)
-      msg.textContent = 'Checking picture and sound sync (once)…';
+      msg.textContent = T`Checking picture and sound sync (once)…`;
       const lag = await check();
       if (lag !== null) { localStorage.cm_lag2 = lag.toFixed(3); audioDest.delay.delayTime.value = lagFix(); }
-      if (lagFix()) status(`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);   // lagFix() is 0 when lag is null
+      if (lagFix()) status(T`On this device the picture is recorded ${lag.toFixed(2)} s late: ClipMill now delays the sound to match.`);   // lagFix() is 0 when lag is null
     }
     await videoAt(rv, m.start);
     if (lagFix()) await new Promise(r => setTimeout(r, lagFix() * 1000));   // the delay line still holds sound from elsewhere in the video
@@ -1688,14 +1833,14 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     go = () => { if (rec.state === 'paused') rec.resume(); if (music) musicEl.play().catch(() => {}); };
     rv.addEventListener('waiting', hold); rv.addEventListener('playing', go);
     seen = () => {
-      if (document.hidden) { rv.pause(); hold(); msg.textContent = 'Paused: come back to this tab to finish the export'; }
+      if (document.hidden) { rv.pause(); hold(); msg.textContent = T`Paused: come back to this tab to finish the export`; }
       else { msg.textContent = RENDERING; rv.play().catch(() => {}); }   // 'playing' restarts the recorder
     };
     document.addEventListener('visibilitychange', seen);
     if (music) { musicEl.currentTime = musicAt % (musicEl.duration || Infinity); setMusic(0, m.end - m.start); }
     draw(cx, rv, m, caps, 0); rec.start(1000); await rv.play();
     if (music) musicEl.play().catch(() => {});
-    await Promise.race([once(rv, 'ended'), new Promise((_, no) => rv.onerror = () => no(new Error('the browser stopped reading the video. Export again. If it stops again, the file is damaged there: move the clip.'))), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
+    await Promise.race([once(rv, 'ended'), new Promise((_, no) => rv.onerror = () => no(new Error(T`the browser stopped reading the video. Export again. If it stops again, the file is damaged there: move the clip.`))), new Promise(res => {   // no frame callback fires after the last frame, hence 'ended'
       const step = (now, meta) => {
         const t = (meta?.mediaTime ?? rv.currentTime) - m.start;   // the time of the frame actually shown, so captions match the picture
         draw(cx, rv, m, caps, t); bar.value = t / (m.end - m.start); setMusic(t, m.end - m.start); alive();   // alive: the transcriptions kept waiting have not stalled
@@ -1717,17 +1862,21 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     dl.href = URL.createObjectURL(m.file); dl.download = name; dl.hidden = false;
     if (handle) {
       const w = await handle.createWritable(); await w.write(m.file); await w.close();
-      msg.textContent = `Done ✓ Saved as ${handle.name}`;
+      msg.textContent = T`Done ✓ Saved as ${handle.name}`;
     } else if (TOUCH && navigator.canShare?.({ files: [m.file] })) {
-      sh.hidden = false; msg.textContent = 'Done ✓ Tap Save / Share';   // no auto-download on phones: it would land in Files, not Photos
-    } else { dl.click(); msg.textContent = 'Done ✓ Saved in your Downloads folder'; }
+      sh.hidden = false; msg.textContent = T`Done ✓ Tap Save / Share`;   // no auto-download on phones: it would land in Files, not Photos
+    } else { dl.click(); msg.textContent = T`Done ✓ Saved in your Downloads folder`; }
     handle = null;
     if (!isPro()) bumpUsed();
     syncPro();
-    if (withoutCaptions) msg.textContent += ' · no captions';
+    if (withoutCaptions) msg.textContent += T` · no captions`;
+    if (!isPro()) {
+      const b = document.createElement('button'); b.className = 'sm upsell'; b.textContent = T`Remove the watermark`;
+      b.onclick = () => openPro(T`With Pro, this clip exports again without the “Made with ClipMill” watermark, and you make as many as you want.`); msg.append(b);
+    }
     return true;
   } catch (e) {
-    console.error(e); msg.textContent = 'Failed: ' + (e.message || e);
+    console.error(e); msg.textContent = T`Failed: ${e.message || e}`;
     return false;
   } finally {
     cancelFrame?.(); rv.pause(); rv.onerror = null; freeAsr?.();
@@ -1748,18 +1897,23 @@ $('#all').onclick = async () => {
   if (askWhere() && !noPicture(rv)) { try { dir = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { if (e.name === 'AbortError') return; } }   // no folder asked for a clip that will be refused
   // already exported, unchanged since, with its captions and the same plan: not made (nor counted) twice
   const done = m => m.file && m.made === `${isPro()}|false`;
-  if (!dir && moments.length && moments.every(done)) status('These clips are all exported already: use the button of each one to get it again.');
+  if (!dir && moments.length && moments.every(done)) status(T`These clips are all exported already: use the button of each one to get it again.`);
   for (const [i, m] of moments.entries()) {
     if (done(m)) {
       try { if (dir) { const w = await (await dir.getFileHandle(await freeName(dir, m.file.name), { create: true })).createWritable(); await w.write(m.file); await w.close(); } }
-      catch (e) { return status('Could not write in this folder: ' + e.message); }
+      catch (e) { return status(T`Could not write in this folder: ${e.message}`); }
       continue;
     }
     const made = exportClip(m, m.li, dir), next = moments.slice(i + 1).find(x => !done(x));
     // the next clip's captions are written while this one is made (not on phones, for memory, nor next to a real-time recording)
     if (next && busy && $('#caps').value === '1' && !PHONE && EXT === 'mp4' && !fastOff && !fastFails && (isPro() || usedToday() + 1 < CFG.freePerDay))
       ensureWords(m).then(() => busy && !fastOff && !fastFails && ensureWords(next)).catch(() => {});
-    if (!await made || (!isPro() && usedToday() >= CFG.freePerDay)) break;
+    if (!await made) break;
+    if (!isPro() && usedToday() >= CFG.freePerDay) {   // it used to stop here without a word
+      const n = moments.slice(i + 1).filter(m => !done(m)).length;
+      if (n) openPro(T`Your free clips of the day are made. With Pro, the other ${n} export right now, without the watermark.`);
+      break;
+    }
   }
 };
 
@@ -1769,6 +1923,7 @@ const today = () => new Date().toLocaleDateString('sv');   // the user's own day
 const usedToday = () => localStorage.cm_day === today() ? +localStorage.cm_n || 0 : 0;
 const bumpUsed = () => { localStorage.cm_n = usedToday() + 1; localStorage.cm_day = today(); };
 const isPro = () => !!localStorage.cm_key;
+const KEY = /CLIPMILL-[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}/i;
 
 async function validate(key) {
   const r = await fetch('https://api.polar.sh/v1/customer-portal/license-keys/validate', {
@@ -1781,40 +1936,57 @@ async function validate(key) {
 }
 $('#activate').onclick = async () => {
   const key = $('#key').value.trim(); if (!key) return;
-  $('#keyMsg').textContent = 'Checking…';
+  $('#keyMsg').textContent = T`Checking…`;
   try {
-    if (await validate(key)) { localStorage.cm_key = key; localStorage.cm_checked = Date.now(); $('#keyMsg').textContent = 'Pro activated. Enjoy!'; syncPro(); }
-    else $('#keyMsg').textContent = 'This key is not valid (or expired).';
-  } catch { $('#keyMsg').textContent = 'Could not reach the license server. Check your connection.'; }
+    if (await validate(key)) { localStorage.cm_key = key; localStorage.cm_checked = Date.now(); $('#keyMsg').textContent = T`Pro activated. Enjoy!`; syncPro(); }
+    else $('#keyMsg').textContent = T`This key is not valid (or expired).`;
+  } catch { $('#keyMsg').textContent = T`Could not reach the license server. Check your connection.`; }
+};
+// a whole key, typed or pasted (even with the e-mail text around it), is checked at once
+$('#key').oninput = e => { const k = KEY.exec(e.target.value); if (k) { e.target.value = k[0]; $('#activate').click(); } };
+$('#dropKey').onclick = () => {   // a shared or sold computer
+  $('#key').value = localStorage.cm_key; localStorage.removeItem('cm_key'); $('#proMsg').textContent = PRO;
+  $('#keyMsg').textContent = T`Pro is removed from this browser. Your key still works: paste it again any time.`; syncPro();
 };
 // re-check the key weekly so cancelled subscriptions stop working; offline = keep Pro
 if (isPro() && Date.now() - (+localStorage.cm_checked || 0) > 7 * 864e5)
   validate(localStorage.cm_key).then(ok => { if (ok) localStorage.cm_checked = Date.now(); else {
     $('#key').value = localStorage.cm_key; delete localStorage.cm_key; syncPro();   // said, and the key kept at hand: it works again after a late renewal
-    openPro('Your Pro key is no longer active, so this browser is back on the free plan. If you renewed, press Activate to check it again.');
+    openPro(T`Your Pro key is no longer active, so this browser is back on the free plan. If you renewed, press Activate to check it again.`);
   } }).catch(() => {});
 
 function track(ev) { window.goatcounter?.count?.({ path: ev, event: true }); }   // no-op until the counter script has loaded
-function openPro(text) { if (text) $('#proMsg').textContent = text; $('#proDlg').showModal(); }
+const PRO = $('#proMsg').textContent;
+function openPro(text) { if (text) $('#proMsg').textContent = text; if (!$('#proDlg').open) $('#proDlg').showModal(); }
 function syncPro() {
-  $('#proBtn').textContent = isPro() ? 'Pro ✓' : 'Go Pro';
+  $('#proBtn').textContent = isPro() ? T`Pro ✓` : T`Go Pro`; $('#dropKey').hidden = !isPro();
   const n = Math.max(0, CFG.freePerDay - usedToday());
-  $('#left').textContent = isPro() ? '' : `${n} free export${n === 1 ? '' : 's'} left today`;
-  if (isPro()) $('#proMsg').textContent = 'Pro is active in this browser.';
+  $('#left').textContent = isPro() ? '' : T`${n} free export${n === 1 ? '' : 's'} left today`;
+  $('#offers').hidden = isPro();
+  if (isPro()) $('#proMsg').textContent = T`Pro is active in this browser.` + (moments.some(m => m.file && !m.made.startsWith('true')) ? ' ' + T`Export your clips again: the watermark is gone.` : '');
   drawPreview();   // the watermark goes as soon as Pro is active
 }
 $('#proBtn').onclick = () => openPro();
-document.querySelectorAll('.buy').forEach(a => {
-  const u = CFG.checkout[a.dataset.plan];
-  if (u) a.href = u; else a.onclick = e => { e.preventDefault(); alert('Checkout opens soon. Use the free plan meanwhile!'); };
-});
-syncPro(); addEventListener('focus', syncPro);   // a tab left open overnight still said « 0 free exports left »
+// The checkout opens in the page's language. The utm_… labels of the link that led here (which video, which channel) go with it:
+// Polar keeps them on the order, so a sale tells what brought it.
+{
+  const from = new URLSearchParams(location.search), kept = {};
+  try { for (const [k, v] of from) if (/^utm_/.test(k)) sessionStorage[k] = v.slice(0, 80); for (const k in sessionStorage) if (/^utm_/.test(k)) kept[k] = sessionStorage[k]; } catch {}   // storage blocked
+  for (const a of document.querySelectorAll('a.buy')) {
+    a.href = CFG.checkout[a.dataset.plan] + '?' + new URLSearchParams({ locale: document.documentElement.lang, ...kept });
+    a.target = '_blank'; a.rel = 'noopener';   // the video, hooks and corrections stay open here; back on this tab, Pro is on (syncPro on focus)
+  }
+}
+// leaving the page now would lose a clip being made, or hooks and corrections not exported yet
+addEventListener('beforeunload', e => { if (busy || unsaved()) e.preventDefault(); });
+syncPro(); addEventListener('storage', syncPro);   // paid in the other tab: Pro turns on here too
+addEventListener('focus', syncPro);   // a tab left open overnight still said « 0 free exports left »
 // back from Polar checkout: Polar appends a customer session token we can use to fetch the buyer's key
 const qs = new URLSearchParams(location.search);
 if (qs.has('bought')) {
   history.replaceState(null, '', location.pathname);   // keep the session token out of the address bar and history
   autoActivate(qs.get('customer_session_token'))   // also when already Pro: going from monthly to lifetime gives a new key
-    .catch(() => openPro('Thank you! Your license key is in your purchase email from Polar. Paste it below to unlock Pro.'));
+    .catch(() => openPro(T`Thank you! Your license key is in your purchase email from Polar. Paste it below to unlock Pro.`));
 }
 async function autoActivate(tok) {
   if (!tok) throw new Error('no token');
@@ -1822,11 +1994,11 @@ async function autoActivate(tok) {
   const keys = (await r.json()).items?.filter(k => k.status === 'granted') || [], key = (keys.find(k => k.key !== localStorage.cm_key) ?? keys[0])?.key;
   if (!key || !await validate(key)) throw new Error('no valid key');
   localStorage.cm_key = key; localStorage.cm_checked = Date.now(); syncPro();
-  openPro('Thank you! Pro is active in this browser. Your license key is also in your Polar email, for your other computers.');
+  openPro(T`Thank you! Pro is active in this browser. Your license key is also in your Polar email, for your other computers.`);
 }
 // every language Whisper transcribes (99); the most used first, the rest by name
 const LANGS = 'en fr es pt de it ar tr zh ru ko ja pl ca nl sv id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su'.split(' ');
-const langName = new Intl.DisplayNames(['en'], { type: 'language' });
+const langName = new Intl.DisplayNames([document.documentElement.lang], { type: 'language' });
 const named = LANGS.map(c => [c, (() => { try { return langName.of(c === 'jw' ? 'jv' : c); } catch { return c; } })()]);
 $('#lang').innerHTML = [...named.slice(0, 8), ...named.slice(8).sort((a, b) => a[1].localeCompare(b[1]))].map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
 if (localStorage.cm_nocaps) $('#caps').value = '0';
@@ -1837,7 +2009,7 @@ capsOn.onchange = () => { $('#caps').value = capsOn.checked ? '1' : '0'; for (co
 $('#caps').addEventListener('input', () => capsOn.checked = $('#caps').value === '1');
 const loc = navigator.language.split('-')[0], navLang = { fil: 'tl', nb: 'no', jv: 'jw' }[loc] ?? loc;   // the model can't auto-detect: preselect the visitor's language
 if ($(`#lang option[value=${navLang}]`)) $('#lang').value = navLang;
-if (!MIME) status('Your browser cannot record video. Please use Chrome or Edge.');
+if (!MIME) status(T`Your browser cannot record video. Please use Chrome or Edge.`);
 window.__cm = { pick, groups, podcastPick, measureLag, audioTrack, get srcWords() { return srcWords; }, get moments() { return moments; }, musicEl, get audioDest() { return audioDest; }, hasMusic };  // test hook
 </script>
 </body>
