@@ -15,9 +15,9 @@ Demo videos: [English (MP4)](media/clipmill-demo-en.mp4) · [Français (MP4)](me
 ## How it works
 
 1. **Drop your footage.** The file stays on your machine.
-2. **Get the best moments.** ClipMill scans the audio for spikes (laughs, screams, reactions) and proposes clips you can shift in one click.
+2. **Get the best moments.** ClipMill scans the audio for spikes (laughs, screams, reactions) and proposes clips that start and end on a pause, never in the middle of a word when there is one nearby. Shift them in one click.
    Seen a good moment it missed? Add your own clip where the player is, and set its start and end.
-3. **Export and post.** Vertical MP4 with a blurred background, a hook on top and animated captions (Whisper running locally, 99 languages), your own background music if you like. Ready for TikTok, Shorts and Reels.
+3. **Export and post.** Vertical MP4 with a blurred background, a hook on top and animated captions (Whisper running locally, 99 languages, with a slower and more accurate model if you want it), your own background music if you like. Ready for TikTok, Shorts and Reels.
 
 ## Pricing
 

@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // Windows checkouts get CRLF
 globalThis.T = new Function('FR', src.match(/const T = .*;/)[0] + 'return T;')({});   // the page's own texts, in English
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky', 'musicLevel', 'musicWindow', 'editSpan', 'trim', 'knownSentences', 'mixDown', 'musicCurve'];
-const { pick, groups, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky, musicLevel, musicWindow, editSpan, trim, knownSentences, mixDown, musicCurve } =
-  new Function(`${src.match(/const SHORTEST = .*;/)[0]}\n${names.map(fn).join('')}return { ${names.join(', ')} };`)();
+const names = ['pick', 'groups', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky', 'musicLevel', 'musicWindow', 'editSpan', 'trim', 'knownSentences', 'mixDown', 'musicCurve', 'says', 'toPause', 'spoken'];
+const { pick, groups, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky, musicLevel, musicWindow, editSpan, trim, knownSentences, mixDown, musicCurve, says, toPause, spoken } =
+  new Function(`${src.match(/const SHORTEST = .*;/)[0]}${src.match(/const REACH = [^;]*;/)[0]}\n${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
 const z = new Array(1200).fill(0); z[200] = 5; z[205] = 4.9; z[700] = 4; z[1100] = 3;
@@ -88,6 +88,27 @@ const looped = sentences(Array.from({ length: 120 }, (_, i) => ({ w: i % 6 === 5
 assert.match(scoreClip(looped, 0).why, /garbled/);
 assert.ok(scoreClip(looped, 0).score < scoreClip(sents, 0).score, 'garbled transcript ranked below a clean answer');
 
+// French words with accents: found when they are there, not inside another word
+assert.ok(says('vérité', 'la vérité, la voilà') && says('la clé', 'voilà la clé.') && says('ton', 'ton avis') && says('vous', 'et vous ?'));
+assert.ok(!says('ton|tes', 'le béton des fêtes, vous êtes là') && !says('or', 'décor'));
+
+assert.match(fn('asrNow'), /no_repeat_ngram_size: 10/, 'the model cannot loop on a phrase');
+// ---- sounds are not captions ----
+const heardAs = t => spoken(t.split('|').map((x, i) => ({ w: x, s: i, e: i + 1 }))).map(x => x.w).join(' ');
+assert.equal(heardAs('[Music]'), ''); assert.equal(heardAs('Salut|(upbeat|music)|à|tous.|♪'), 'Salut à tous.');
+assert.equal(heardAs('[Musique] Bonjour.|590|%|(sans fin|le|prix'), 'Bonjour. 590 % (sans fin le prix', 'speech is kept, an open bracket too');
+
+// ---- a clip's edges go to a pause, outwards only ----
+{
+  const rate = 16000, talk = new Float32Array(20 * rate).map((_, i) => 0.3 * Math.sin(i / 5)), hush = (a, b) => talk.fill(0, a * rate, b * rate);
+  hush(4, 4.1); hush(3, 3.5); hush(11, 11.6);
+  const from = toPause(talk, 5, -1), to = toPause(talk, 10, 1), near = (a, b) => Math.abs(a - b) < 0.05;
+  assert.ok(near(from, 3.34), 'starts just before the voice, after the longest pause: ' + from);
+  assert.ok(near(to, 11.16), 'ends just after the voice: ' + to);
+  assert.equal(toPause(talk, 15, 1), 15, 'no pause in reach: the cut does not move');
+  assert.ok(toPause(talk, 0, -1) === 0 && toPause(talk, 20, 1) === 20, 'nothing past the ends of the sound');
+}
+
 // not enough speech -> explained error, no silent fallback
 assert.match(podcastPick(loudBit, zKey, 120, 35, 3).error, /Not enough speech/);
 // ---- hook texts survive a change of clip length / count / mode ----
@@ -106,6 +127,7 @@ for (const host of new Set([...src.matchAll(/https:\/\/([a-z0-9.-]+)\//g)].map(x
 // ---- after a memory kill (phone), each step falls back one notch and says why ----
 assert.equal(recovery('captions', { lite: false }).flag, 'cm_light', 'captions crash -> light model');
 assert.equal(recovery('captions', { lite: true }).flag, 'cm_nocaps', 'crash again with the light model -> captions off');
+assert.equal(recovery('captions', { best: true }).flag, 'cm_best', 'crash with the precise model -> the standard one, not the light one');
 assert.equal(recovery('render', { small: false, touch: true }).flag, 'cm_720', 'render crash on a phone -> 720p export');
 assert.equal(recovery('render', { small: false }).flag, undefined, 'a computer keeps 1080p');
 assert.equal(recovery('render', { small: true, touch: true }).flag, undefined, 'nothing lighter left: advice only');
@@ -491,7 +513,7 @@ console.log('Transcript seam and caption deadline checks passed.');
 {
   const SR = 100, speech = [{ w: 'aussi touché.', s: 0, e: 1 }, { w: 'Marseille a frappé fort dimanche soir.', s: 2, e: 6 }, { w: "Les Marseillais s'imposent dans l'Olympico.", s: 6, e: 10 }];
   const voice = Float32Array.from({ length: 10 * SR }, (_, i) => i >= SR && i < 2 * SR ? 0 : .1 * (-1) ** i); let calls = 0;
-  const asrNow = new Function('SR', 'const alive = () => {}, console = { warn() {} };' + fn('joinWords') + fn('spread') + fn('soundAfter') + 'async ' + fn('asrNow') + 'return asrNow;')(SR);
+  const asrNow = new Function('SR', 'const alive = () => {}, console = { warn() {} };' + fn('joinWords') + fn('spread') + fn('soundAfter') + fn('spoken') + 'async ' + fn('asrNow') + 'return asrNow;')(SR);
   const quits = heard => async (audio, { return_timestamps }) => {   // hears one sentence, then stops
     calls++; const at = 10 - audio.length / SR;
     if (return_timestamps === 'word') return { chunks: [{ text: ' made', timestamp: [29.98, 29.98] }, { text: ' ok', timestamp: [.5, .8] }] };
@@ -538,7 +560,7 @@ console.log('Transcript seam and caption deadline checks passed.');
     while (code[j] !== '`') if (code.startsWith('${', j)) { let d = 1; for (j += 2; d; j++) d += (code[j] === '{') - (code[j] === '}'); k += `{${n++}}`; } else k += code[j++];
     wanted.add(k); const next = code.slice(i + 2).search(/\bT`/); i = next < 0 ? -1 : i + 2 + next;
   }
-  for (const step of ['load', 'podcast', 'captions', 'fast', 'render']) for (const lite of [true, false]) wanted.add(recovery(step, { lite, small: lite, touch: true }).text);
+  for (const step of ['load', 'podcast', 'captions', 'fast', 'render']) for (const lite of [true, false]) wanted.add(recovery(step, { lite, small: lite, touch: true }).text).add(recovery(step, { best: true }).text);
   const same = ['Clip', 'Mill', 'FAQ', 'FR', 'Pro', 'ClipMill Pro', 'En français', 'CLIPMILL-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX'];
   const values = t => [...new Set(t.match(/\{\d\}/g))].sort().join();
   let count = 0;
