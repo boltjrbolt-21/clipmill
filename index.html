@@ -19,6 +19,8 @@
 <script data-goatcounter="https://clipmill.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 <meta name="description" content="ClipMill turns a long video into captioned 9:16 shorts, without sending the video to a server. Free: 3 clips a day with a small watermark.">
 <link rel="canonical" href="https://boltjrbolt-21.github.io/clipmill/">
+<link rel="alternate" hreflang="en" href="https://boltjrbolt-21.github.io/clipmill/">
+<link rel="alternate" hreflang="fr" href="https://boltjrbolt-21.github.io/clipmill/fr/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://boltjrbolt-21.github.io/clipmill/">
 <meta property="og:title" content="ClipMill: long video in, captioned shorts out">
@@ -131,6 +133,8 @@ dialog::backdrop{background:#000a}
   <label id="drop"><input id="file" type="file" accept="video/*" style="position:absolute;opacity:0;width:1px;height:1px">
     <span class="btn primary cta">Try it free</span>
     <b><span class="fine">or drop a video here</span><span class="coarse">Choose a video on this device</span></b><small>MP4, MOV, WebM · nothing is uploaded</small></label>
+  <div class="row" style="justify-content:center;margin-top:14px"><button id="example">▶ No video at hand? Try our example</button>
+    <button id="toPC" class="coarse">💻 Send the link to my computer</button></div>
   <p class="free">Free: 3 clips a day, each with a small “Made with ClipMill” watermark. No sign-up. <a href="#pricing">Pro</a> removes both limits.</p>
   <figure id="demo">
     <div><img src="media/before.jpg" width="640" height="360" alt="Before: a horizontal 16:9 news video, 4 minutes long"><figcaption>Before: a 4-minute 16:9 video</figcaption></div>
@@ -325,6 +329,23 @@ function recovery(step, f) {
 // ---------- load ----------
 $('#file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; e.target.blur(); load(f); };   // emptied, so the same file can be chosen again; blurred, or Space opens the file dialog again
 // a file dropped anywhere on the page is loaded: next to the box, the browser used to open it instead of the page (work lost)
+// One click to see what ClipMill does: many visitors come without a long video at hand. Its exports are not counted.
+let example = null;
+$('#example').onclick = async () => {
+  const b = $('#example'); b.disabled = true;
+  try {
+    example ??= new File([await fetch('media/example.mp4').then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })], 'example.mp4', { type: 'video/mp4' });
+    $('#lang').value = 'fr'; $('#len').value = '20';   // it speaks French, and is about a minute long
+    track('example'); load(example);
+  } catch { tell(T`The example did not load. Check your connection, or choose a video of yours.`); }
+  b.disabled = false;
+};
+// most visitors come from a Short, on their phone, and ClipMill is at its best on a computer
+$('#toPC').onclick = () => {
+  const url = location.href.split(/[?#]/)[0]; track('to-computer');
+  if (navigator.share) navigator.share({ title: 'ClipMill', url }).catch(() => {});
+  else location.href = 'mailto:?subject=ClipMill&body=' + encodeURIComponent(url);
+};
 const drop = $('#drop'), dragsFile = e => e.dataTransfer?.types.includes('Files') && !e.target.matches?.('input[type=file]');
 addEventListener('dragover', e => { if (dragsFile(e)) { e.preventDefault(); drop.classList.add('over'); } });
 addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
@@ -1730,7 +1751,7 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
     return;
   }
   if (noPicture(rv)) { li.querySelector('.msg').textContent = NO_PICTURE; return; }   // before any dialog, nothing counted
-  if (!isPro() && usedToday() >= CFG.freePerDay) return openPro(T`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
+  if (!isPro() && srcFile !== example && usedToday() >= CFG.freePerDay) return openPro(T`The free plan makes ${CFG.freePerDay} clips a day. Go Pro for unlimited clips with no watermark.`);
   const msg = li.querySelector('.msg'), bar = li.querySelector('progress'), dl = li.querySelector('a'), sh = li.querySelector('[data-a=share]');
   const name = `clipmill-${moments.indexOf(m) + 1}-${fmt(m.start).replace(/:(\d+)$/, 'm$1').replace(':', 'h')}.${EXT}`;
   const fallback = li.querySelector('.exportNoCaps');
@@ -1860,12 +1881,17 @@ async function exportClip(m, li, dir, withoutCaptions = false) {
       sh.hidden = false; msg.textContent = T`Done ✓ Tap Save / Share`;   // no auto-download on phones: it would land in Files, not Photos
     } else { dl.click(); msg.textContent = T`Done ✓ Saved in your Downloads folder`; }
     handle = null;
-    if (!isPro()) bumpUsed();
+    if (!isPro() && srcFile !== example) bumpUsed();
     syncPro();
     if (withoutCaptions) msg.textContent += T` · no captions`;
     if (!isPro()) {
       const b = document.createElement('button'); b.className = 'sm upsell'; b.textContent = T`Remove the watermark`;
       b.onclick = () => openPro(T`With Pro, this clip exports again without the “Made with ClipMill” watermark, and you make as many as you want.`); msg.append(b);
+    }
+    if (caps?.length && !BEST() && !$('#accBox').hidden) {   // half the wrong words (measured), but nobody found it among the settings
+      const b = document.createElement('button'); b.className = 'sm'; b.style.marginLeft = '6px'; b.textContent = T`Wrong words? More accurate captions`;
+      b.title = T`Downloads a better model once (410 MB), then writes the captions again`;
+      b.onclick = () => { $('#acc').value = '1'; $('#acc').onchange(); msg.textContent = T`Writing more accurate captions: export this clip again when you like them.`; }; msg.append(b);
     }
     return true;
   } catch (e) {
@@ -1899,10 +1925,10 @@ $('#all').onclick = async () => {
     }
     const made = exportClip(m, m.li, dir), next = moments.slice(i + 1).find(x => !done(x));
     // the next clip's captions are written while this one is made (not on phones, for memory, nor next to a real-time recording)
-    if (next && busy && $('#caps').value === '1' && !PHONE && EXT === 'mp4' && !fastOff && !fastFails && (isPro() || usedToday() + 1 < CFG.freePerDay))
+    if (next && busy && $('#caps').value === '1' && !PHONE && EXT === 'mp4' && !fastOff && !fastFails && (isPro() || srcFile === example || usedToday() + 1 < CFG.freePerDay))
       ensureWords(m).then(() => busy && !fastOff && !fastFails && ensureWords(next)).catch(() => {});
     if (!await made) break;
-    if (!isPro() && usedToday() >= CFG.freePerDay) {   // it used to stop here without a word
+    if (!isPro() && srcFile !== example && usedToday() >= CFG.freePerDay) {   // it used to stop here without a word
       const n = moments.slice(i + 1).filter(m => !done(m)).length;
       if (n) openPro(T`Your free clips of the day are made. With Pro, the other ${n} export right now, without the watermark.`);
       break;
