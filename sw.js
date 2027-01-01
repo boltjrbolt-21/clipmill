@@ -2,7 +2,7 @@
 // - The page is network first, so every deploy shows up on a plain reload; the cached copy is only an offline fallback.
 // - Only same-origin requests are touched: Polar (licence, checkout), jsDelivr and Hugging Face go straight to the network.
 // - The return URL from Polar (?bought=…&customer_session_token=…) is never cached.
-const CACHE = 'clipmill-v3';
+const CACHE = 'clipmill-v4';
 const SHELL = ['./', 'manifest.webmanifest', 'pwa.js', 'fr.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
