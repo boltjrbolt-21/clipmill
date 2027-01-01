@@ -349,7 +349,7 @@ async function load(f) {
   player.src = rv.src = URL.createObjectURL(f);
   $('#studio').hidden = false;
   if (job) { job.cancelled = true; job = null; $('#anal').hidden = true; }   // a new file replaces any analysis still running
-  srcWords = srcSegs = null; srcKey = ''; gen++; pcm = null; dur = 0; z = [];
+  srcWords = null; srcKey = ''; gen++; pcm = null; dur = 0; z = [];
   moments = before = []; player.ontimeupdate = null; renderList(); drawWave(); status(T`Reading the audio… (stays on your device)`);
   $('#notice').hidden = true; $('#modelStatus').hidden = true; crumb('load');
   const source = gen;
@@ -545,7 +545,7 @@ if (!PHONE && !LITE()) navigator.gpu?.requestAdapter().then(a => { if (a?.featur
 $('#acc').value = localStorage.cm_best || '';
 
 // whole-source transcript, cached for the session (per file + language) so changing clip length or count is instant
-let srcWords = null, srcSegs = null, srcKey = '', gen = 0;   // gen: bumped per loaded file
+let srcWords = null, srcKey = '', gen = 0;   // gen: bumped per loaded file
 let job = null;      // the analysis running now: { key, lang, cancelled }
 let before = [];     // the clips on screen before an analysis emptied the list: their hooks and corrections come back after it
 let heardBlocks = { key: '', blocks: [] };   // what an analysis has heard so far: stopped or failed, the next one goes on from there
@@ -583,7 +583,7 @@ async function podcastDetect() {
     try {
       const segs = await transcribeAll(mine, p => { $('#aprog').value = p; if ($('#mode').value === 'podcast') status(T`Transcribing in your browser: ${Math.round(p * 100)}% of ${fmt(dur)}`); });
       if (job !== mine) return;   // another file or language took over meanwhile
-      srcSegs = Object.assign(segs, { best: BEST() }); srcWords = spread(segs); srcKey = key;
+      srcWords = spread(segs); srcKey = key;
     } catch (e) {
       if (job !== mine) return;
       console.error(e);
@@ -906,17 +906,8 @@ function asr() {
 async function transcribe(m, wanted, language) {
   const audio = pcm.slice(Math.floor(m.start * SR), Math.floor(m.end * SR));
   if (!audio.some(v => Math.abs(v) > 0.002)) return [];   // pure silence: nothing to download a model for, and it would make words up
-  const known = srcKey === `${gen}|${language}` && srcSegs.best === BEST() ? knownSentences(srcSegs, m.start, m.end) : null;
   const t = await asr();
-  return wordsOf(t, audio, language, wanted, known);
-}
-
-// The sentences of [start, end) that the Podcast analysis has already heard, relative to start: one Whisper pass less for
-// each clip. null when the stretch cuts one of them (what is said in the part inside is not known).
-function knownSentences(segs, start, end) {
-  const inside = segs.filter(g => Math.min(g.e, end) - Math.max(g.s, start) > 0.3);
-  if (inside.some(g => g.s < start - 0.3 || g.e > end + 0.3)) return null;
-  return inside.map(g => ({ ...g, s: Math.max(0, g.s - start), e: Math.min(end, g.e) - start }));
+  return blockwise(audio, 20, 3, a => asrRaw(t, a, 'word', language, wanted), joinBlocks);   // one pass: what it skips is heard again in asrNow
 }
 
 // a clip's caption words; one transcription at most, shared by the preview and the export
@@ -991,29 +982,6 @@ function within(words, start, end) {
     .map(w => ({ ...w, s: Math.max(0, w.s - start), e: Math.min(end, w.e) - start }));
 }
 
-// Exact word times for an audio stretch of any length.
-// Whisper's per-word mode decodes without its timestamp tokens, and on a dense 20-30 s stretch it can silently skip
-// whole sentences (measured: 7 words out of 80 on one 30 s news block). Its sentence mode never skips but only times
-// whole sentences. So both run; every sentence where the word pass came back short is redone on its own (short audio
-// does not skip), and if that still fails its words are spread evenly over the sentence.
-async function wordsOf(t, audio, language, wanted, known) {
-  const ask = (a, mode) => asrRaw(t, a, mode, language, wanted);
-  let words = await blockwise(audio, 20, 3, a => ask(a, 'word'), joinBlocks);
-  const segs = known ?? await blockwise(audio, BLOCK, OVERLAP, a => ask(a, 'seg'), mergeSentenceBlocks);
-  const redo = async (g, around) => {
-    const s0 = Math.max(0, g.s - around), e0 = Math.min(audio.length / SR, g.e + 1);
-    return (await ask(audio.subarray(Math.floor(s0 * SR), Math.floor(e0 * SR)), 'word')).map(w => ({ ...w, s: w.s + s0, e: w.e + s0 }));
-  };
-  for (const g of runs(missing(segs, words))) {
-    const again = await redo(g, 1);   // 1 s around it: the neighbours' words must not be cut
-    // The pause that stopped the model can be in this stretch too: then each sentence alone, from its very start (seen: all the
-    // words of a 20 s clip spread evenly, up to 1.7 s away from the voice)
-    if (g.parts.length > 1 && missing([g], again).length) for (const p of g.parts) words = patchWords(words, p, await redo(p, 0));
-    else words = patchWords(words, g, again);
-  }
-  return words;
-}
-
 // words heard in overlapping blocks -> one list. Cut at a fixed time, a word timed on either side of it by the two blocks was lost.
 const joinBlocks = blocks => blocks.map(b => ({ s: b.start, e: b.end, words: b.words.map(w => ({ ...w, s: w.s + b.start, e: w.e + b.start })) }))
   .reduce((x, y) => joinHeard(x, y)).words;
@@ -1027,34 +995,6 @@ async function blockwise(audio, len, ov, f, merge) {
     if (end >= d) break;
   }
   return merge(blocks);
-}
-
-// sentences (from the sentence pass) whose span holds far fewer timed words than their text: the word pass skipped them
-function missing(segs, words) {
-  return segs.filter(g => {
-    const want = g.w.split(/\s+/).filter(Boolean).length;
-    const got = words.filter(w => w.s >= g.s - 0.3 && w.s < g.e + 0.3).length;
-    return want >= 3 && got < want * 0.6;
-  });
-}
-
-// neighbouring missing sentences -> one stretch to redo (at most 25 s, so the redo itself stays short)
-function runs(segs) {
-  const out = [];
-  for (const g of segs) {
-    const p = out.at(-1);
-    if (p && g.s - p.e < 1 && g.e - p.s <= 25) { p.e = g.e; p.w += ' ' + g.w; p.parts.push(g); } else out.push({ ...g, parts: [g] });
-  }
-  return out;
-}
-
-// put the redone words of stretch g in place of what the word pass had there; if the redo came back short too,
-// the stretch's own text is spread evenly over it
-function patchWords(words, g, again) {
-  const want = g.w.split(/\s+/).filter(Boolean).length;
-  const fresh = again.filter(w => w.s >= g.s - 0.3 && w.s < g.e + 0.3);
-  const add = fresh.length >= want * 0.6 ? fresh : spread([g]);
-  return [...words.filter(w => w.s < g.s - 0.3 || w.s >= g.e + 0.3), ...add].sort((a, b) => a.s - b.s);
 }
 
 // sentences -> words, each sentence's words spread evenly over its duration
@@ -1102,7 +1042,59 @@ function spoken(out) {
 
 // audio (at most 30 s) -> 'word': [{w, s, e}] one per word; 'seg': [{w: sentence text, s, e}] one per sentence.
 // Times are relative to the start of `audio`.
+// Depending on the very instant the sound starts, the model can hear nothing at all, or make up a few words (« le plus
+// grand. ») for 10 s of speech, in both modes (seen: a clip moved by 3 s, exported with no captions for 17 s). Started a
+// little earlier or later, it hears everything: each stretch of sound left almost without words is listened to again.
 async function asrNow(t, audio, mode, language) {
+  let out = await listen(t, audio, mode, language);
+  for (const h of holes(mode === 'word' ? out : spread(out), audio)) {
+    const part = audio.subarray(Math.floor(h.s * SR), Math.floor(h.e * SR));
+    let best = null, left = (h.e - h.s) / 2;   // a try must fill at least half of the hole
+    for (const [by, as] of [[-0.5, mode], [0.2, mode], [1.2, mode], [0.4, 'seg'], [-0.5, 'seg']]) {   // < 0: silence put before; > 0: start later (measured: one of these always heard). A deaf try takes 1 or 2 s
+      const sound = by < 0 ? new Float32Array(part.length - by * SR) : part.subarray(by * SR);
+      if (by < 0) sound.set(part, -by * SR);
+      const got = (await listen(t, sound, as, language)).map(g => ({ w: g.w, s: Math.max(0, g.s + by), e: Math.max(0.1, g.e + by) }));
+      const words = as === 'word' ? got : spread(got), still = holes(words, part).reduce((n, x) => n + x.e - x.s, 0);
+      if (words.length >= h.loud && still < left && new Set(words.map(w => w.w.toLowerCase())).size > words.length * 0.4) { best = mode === 'word' ? words : got; left = still; }   // a word a second at least, and no « le le le le »: made up on music
+      if (best && !left) break;
+    }
+    if (best) out = patchHole(out, h, best.map(g => ({ ...g, s: g.s + h.s, e: g.e + h.s })));
+  }
+  return out;
+}
+
+// stretches where the sound goes on with almost no words: 2.5 s without any, or 6 s with fewer than one a second
+function holes(words, audio) {
+  const hop = SR / 2, lv = [];
+  for (let i = 0; i + hop <= audio.length; i += hop) { let s = 0; for (let j = i; j < i + hop; j++) s += audio[j] * audio[j]; lv.push(Math.sqrt(s / hop)); }
+  const floor = Math.max(0.003, 0.25 * ([...lv].sort((a, b) => a - b)[Math.floor(lv.length * 0.8)] ?? 0)), out = [];
+  const loud = (a, b) => { let n = 0; for (let i = a; i < b; i++) if (lv[i] > floor) n++; return n / 2; };
+  for (const [len, max] of [[5, 0], [12, 5]])   // in half seconds
+    for (let i = 0; i + len <= lv.length; i++)
+      if (loud(i, i + len) >= len / 2 - 0.5 && words.filter(w => w.s >= i / 2 && w.s < (i + len) / 2).length <= max) out.push({ s: i / 2, e: (i + len) / 2 });
+  out.sort((a, b) => a.s - b.s);
+  const one = [];
+  for (const h of out) { const p = one.at(-1); if (p && h.s <= p.e) p.e = Math.max(p.e, h.e); else one.push(h); }
+  for (const h of one) {
+    // from the last word before it: a word is not cut in two, nor written twice
+    h.s = Math.min(h.s, words.findLast(w => w.s < h.s)?.e ?? 0);
+    if (h.e + 1 > audio.length / SR) h.e = audio.length / SR;
+    h.loud = loud(Math.floor(h.s * 2), Math.ceil(h.e * 2));
+  }
+  return one;
+}
+
+// what was heard again (fresh) takes the place of what was written over hole h
+function patchHole(out, h, fresh) {
+  const mid = w => (w.s + w.e) / 2, key = w => w?.w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const before = out.filter(w => w.s < h.s - 0.05 && mid(w) < h.s), after = out.filter(w => mid(w) >= h.e && w.s >= h.s);
+  fresh = fresh.filter(w => mid(w) < h.e || !after.length);
+  if (key(fresh[0]) === key(before.at(-1))) fresh = fresh.slice(1);
+  if (fresh.length && key(fresh.at(-1)) === key(after[0])) fresh = fresh.slice(0, -1);
+  return [...before, ...fresh, ...after];
+}
+
+async function listen(t, audio, mode, language) {
   const d = audio.length / SR;
   // The model can loop on a phrase until its limit (seen: 5 s of speech, 25 s of work): nobody says 20 tokens a second (Hindi
   // or Thai come closest), so the limit follows the length. And 10 tokens in a row are never written twice: « c'est le plus grand » filled the
@@ -1112,15 +1104,16 @@ async function asrNow(t, audio, mode, language) {
     try {
       const r = await t(audio, { ...opt, return_timestamps: 'word' });
       return joinWords(spoken(r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0], e: c.timestamp[1] ?? c.timestamp[0] + 0.3 })).filter(x => x.s < d)));   // timed after the end of the sound: made up
-    } catch (e) { console.warn('word timestamps failed, falling back to sentences', e); return spread(await asrNow(t, audio, 'seg', language)); }
+    } catch (e) { console.warn('word timestamps failed, falling back to sentences', e); return spread(await listen(t, audio, 'seg', language)); }
   }
-  const r = await t(audio, { ...opt, return_timestamps: true });
+  // hearing nothing at all, the library throws instead of answering nothing: it made the whole clip « captions unavailable »
+  const r = await t(audio, { ...opt, return_timestamps: true }).catch(e => { if (/token_ids must be/.test(e?.message)) return { chunks: [] }; throw e; });
   const out = r.chunks.map(c => ({ w: c.text.trim(), s: c.timestamp[0] ?? 0, e: Math.min(d, c.timestamp[1] ?? d) })).filter(x => x.w);
   // When a clip opens on the end of a sentence followed by a pause, the model can stop right there, in both modes (seen: 1 s
   // heard out of 20, a clip with 4 words of captions). Like Whisper's own long-audio loop, go on from the last sentence.
   const last = out.at(-1)?.e;
   if (last && soundAfter(audio, last) >= 2)
-    for (const g of await asrNow(t, audio.subarray(Math.floor(last * SR)), mode, language))
+    for (const g of await listen(t, audio.subarray(Math.floor(last * SR)), mode, language))
       if (g.w.split(/\s+/).length > (g.e - g.s) * 0.8) out.push({ w: g.w, s: g.s + last, e: g.e + last });   // a few words over a long stretch: made up on music
   return spoken(out);
 }

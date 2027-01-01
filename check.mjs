@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 const src = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');   // Windows checkouts get CRLF
 globalThis.T = new Function('FR', src.match(/const T = .*;/)[0] + 'return T;')({});   // the page's own texts, in English
 const fn = name => src.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
-const names = ['pick', 'groups', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'missing', 'runs', 'patchWords', 'spread', 'risky', 'musicLevel', 'musicWindow', 'editSpan', 'trim', 'knownSentences', 'mixDown', 'musicCurve', 'says', 'toPause', 'spoken'];
-const { pick, groups, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, missing, runs, patchWords, spread, risky, musicLevel, musicWindow, editSpan, trim, knownSentences, mixDown, musicCurve, says, toPause, spoken } =
+const names = ['pick', 'groups', 'sentences', 'scoreClip', 'podcastPick', 'keepHooks', 'recovery', 'joinWords', 'retime', 'soundEnd', 'spread', 'risky', 'musicLevel', 'musicWindow', 'editSpan', 'trim', 'mixDown', 'musicCurve', 'says', 'toPause', 'spoken'];
+const { pick, groups, sentences, scoreClip, podcastPick, keepHooks, recovery, joinWords, retime, soundEnd, spread, risky, musicLevel, musicWindow, editSpan, trim, mixDown, musicCurve, says, toPause, spoken } =
   new Function(`${src.match(/const SHORTEST = .*;/)[0]}${src.match(/const REACH = [^;]*;/)[0]}\n${names.map(fn).join('')}return { ${names.join(', ')} };`)();
 
 // ---- Audio peaks (unchanged behaviour) ----
@@ -92,7 +92,7 @@ assert.ok(scoreClip(looped, 0).score < scoreClip(sents, 0).score, 'garbled trans
 assert.ok(says('vérité', 'la vérité, la voilà') && says('la clé', 'voilà la clé.') && says('ton', 'ton avis') && says('vous', 'et vous ?'));
 assert.ok(!says('ton|tes', 'le béton des fêtes, vous êtes là') && !says('or', 'décor'));
 
-assert.match(fn('asrNow'), /no_repeat_ngram_size: 10/, 'the model cannot loop on a phrase');
+assert.match(fn('listen'), /no_repeat_ngram_size: 10/, 'the model cannot loop on a phrase');
 // ---- sounds are not captions ----
 const heardAs = t => spoken(t.split('|').map((x, i) => ({ w: x, s: i, e: i + 1 }))).map(x => x.w).join(' ');
 assert.equal(heardAs('[Music]'), ''); assert.equal(heardAs('Salut|(upbeat|music)|à|tous.|♪'), 'Salut à tous.');
@@ -166,25 +166,8 @@ assert.ok(Math.abs(soundEnd(loudThenSilent, 68.5) - 34.1) < 1e-9, 'ends just aft
 assert.equal(soundEnd(new Array(100).fill(0.05), 50), 50, 'sound to the end: nothing trimmed');
 assert.equal(soundEnd(new Array(100).fill(0.001), 50), 50, 'a quiet recording is not mistaken for silence');
 assert.deepEqual(pick(new Array(137).fill(0), soundEnd(loudThenSilent, 68.5), 90, 8), [{ start: 0, end: 34.1, score: 99 }], 'whole-video clip stops where the sound stops');
-// ---- the word pass can skip whole sentences: the sentence pass catches it, the stretch is redone ----
-const sent = (t, s, e) => ({ w: t, s, e });
-const segs = [sent('Côté sport, la Ligue des champions.', 0, 3), sent('Paris a fait match nul à Birmingham.', 3, 6), sent('Les Parisiens ont été malmenés.', 6, 9), sent('Paris est déjà qualifié.', 18, 21)];
-const skipped = [w('Paris', 18.2), w('est', 18.6), w('déjà', 19), w('qualifié.', 19.5)];   // the word pass returned only the end
-const miss = missing(segs, skipped);
-assert.deepEqual(miss.map(g => g.s), [0, 3, 6], 'the three skipped sentences are found, the timed one is not');
-const st = runs(miss);
-assert.equal(st.length, 1, 'neighbouring skipped sentences are redone as one stretch');
-assert.ok(st[0].s === 0 && st[0].e === 9 && st[0].w.split(' ').length === 18);
-const redo = [...'Côté sport, la Ligue des champions. Paris a fait match nul à Birmingham. Les Parisiens ont été malmenés.'.split(' ').map((x, i) => w(x, i * 0.5))];
-const fixed2 = patchWords(skipped, st[0], redo);
-assert.equal(fixed2.length, 18 + 4, 'redone words go in, the words already there stay');
-assert.equal(fixed2[0].w, 'Côté'); assert.equal(fixed2.at(-1).w, 'qualifié.');
-for (let q = 1; q < fixed2.length; q++) assert.ok(fixed2[q].s >= fixed2[q - 1].s, 'time order kept');
-const still = patchWords(skipped, st[0], [w('Côté', 0.2)]);   // the redo skipped too: the text is spread over the stretch
-assert.equal(still.length, 18 + 4); assert.ok(still[0].s === 0 && Math.abs(still[17].e - 9) < 1e-9);
-assert.deepEqual(spread([sent('un deux trois', 0, 3)]).map(x => [x.w, x.s, x.e]), [['un', 0, 1], ['deux', 1, 2], ['trois', 2, 3]]);
-assert.deepEqual(missing([sent('Oui.', 0, 1)], []), [], 'one- or two-word sentences are never redone');
-assert.equal(runs([sent('a b c', 0, 20), sent('d e f', 20.5, 30)]).length, 2, 'a stretch to redo never goes past 25 s');
+// ---- a sentence's words share its time ----
+assert.deepEqual(spread([{ w: 'un deux trois', s: 0, e: 3 }]).map(x => [x.w, x.s, x.e]), [['un', 0, 1], ['deux', 1, 2], ['trois', 2, 3]]);
 // ---- numbers and names are listed for checking ----
 const said = 'Les droits télévisés de la Ligue 1, de 2007 à 2022, vont à la chaîne Beansport. Son offre pèse 300 millions. Selon Le Monde, depuis 2004.'.split(' ').map((x, i) => w(x, i * 0.4));
 assert.deepEqual(risky(said), ['Ligue', '1', '2007', '2022', 'Beansport', '300', 'Le', 'Monde', '2004'], 'numbers and mid-sentence capitals, once each, in order');
@@ -423,7 +406,7 @@ console.log('Transcript seam and caption deadline checks passed.');
   assert.ok(same.captionEdits === old.captionEdits && same.heard === old.heard && !other.captionEdits);
 }
 
-// ---- Podcast analysis: a stopped or failed one goes on from where it was; the sentences it heard are reused by the clips ----
+// ---- Podcast analysis: a stopped or failed one goes on from where it was ----
 {
   const heardAt = []; let failAt = -1;
   const run = new Function('asrRaw', 'pcm', 'SR', 'dur', 'const asr = async () => 0, withStall = p => p, CAPTION_WAIT = 0, mergeSentenceBlocks = b => b;' +
@@ -438,9 +421,6 @@ console.log('Transcript seam and caption deadline checks passed.');
   assert.equal((await run({ key: 'b|fr' }, () => {})).length, 4, 'started again after Cancel');
   const both = [run({ key: 'c|en' }, () => {}), run({ key: 'c|en' }, () => {})];   // restarted before the stopped one gave its last block back
   assert.deepEqual((await both[1]).map(b => b.start), [0, 26, 52, 78], 'no block twice, none missing'); await both[0];
-  const segs = [{ w: 'Un.', s: 10, e: 14 }, { w: 'Deux.', s: 14, e: 19 }, { w: 'Trois.', s: 19, e: 25 }];
-  assert.deepEqual(knownSentences(segs, 9.8, 19.2).map(g => [g.w, +g.s.toFixed(2), +g.e.toFixed(2)]), [['Un.', .2, 4.2], ['Deux.', 4.2, 9.2]]);
-  assert.equal(knownSentences(segs, 12, 25), null, 'a sentence cut by the edge: the stretch is heard again');
 }
 
 // ---- Captions follow the voice: the group that has started wins over the 0.25 s hold of the one before ----
@@ -513,7 +493,7 @@ console.log('Transcript seam and caption deadline checks passed.');
 {
   const SR = 100, speech = [{ w: 'aussi touché.', s: 0, e: 1 }, { w: 'Marseille a frappé fort dimanche soir.', s: 2, e: 6 }, { w: "Les Marseillais s'imposent dans l'Olympico.", s: 6, e: 10 }];
   const voice = Float32Array.from({ length: 10 * SR }, (_, i) => i >= SR && i < 2 * SR ? 0 : .1 * (-1) ** i); let calls = 0;
-  const asrNow = new Function('SR', 'const alive = () => {}, console = { warn() {} };' + fn('joinWords') + fn('spread') + fn('soundAfter') + fn('spoken') + 'async ' + fn('asrNow') + 'return asrNow;')(SR);
+  const asrNow = new Function('SR', 'const alive = () => {}, console = { warn() {} };' + fn('joinWords') + fn('spread') + fn('soundAfter') + fn('spoken') + 'async ' + fn('listen') + 'return listen;')(SR);
   const quits = heard => async (audio, { return_timestamps }) => {   // hears one sentence, then stops
     calls++; const at = 10 - audio.length / SR;
     if (return_timestamps === 'word') return { chunks: [{ text: ' made', timestamp: [29.98, 29.98] }, { text: ' ok', timestamp: [.5, .8] }] };
@@ -526,15 +506,30 @@ console.log('Transcript seam and caption deadline checks passed.');
   assert.equal((await asrNow(quits(song), voice, 'seg', 'fr')).length, 1, 'one word over 9 s of sound is made up on music: left out');
 }
 
-// ---- A stretch the word pass misses twice is heard again sentence by sentence, each at its own time ----
+// ---- The model hears nothing, or makes up a few words, over seconds of speech: that stretch is heard again ----
+// seen on 30 December 2026: a clip moved by 3 s, exported without a caption for 17 s (« le plus grand. » for 13 s of speech)
 {
-  const SR = 100, segs = [{ w: 'un deux trois', s: 0, e: 1 }, { w: 'quatre cinq six', s: 1.5, e: 4 }, { w: 'sept huit neuf', s: 4, e: 8 }];
-  const said = segs.flatMap(g => spread([g])), audio = Float32Array.from({ length: 8 * SR }, (_, i) => i / SR), starts = [];
-  const asrRaw = async (t, part) => { const from = part[0], to = from + part.length / SR; starts.push(+from.toFixed(1)); return part.length / SR > 6 ? [] : said.filter(x => x.s >= from - .01 && x.e <= to + .01).map(x => ({ ...x, s: x.s - from, e: x.e - from })); };
-  const wordsOf = new Function('SR', 'asrRaw', src.match(/const BLOCK = \d+, OVERLAP = \d+;/)[0] + ['joinHeard', 'missing', 'runs', 'patchWords', 'spread'].map(fn).join('') + constant('joinBlocks') + 'async ' + fn('blockwise') + 'async ' + fn('wordsOf') + 'return wordsOf;')(SR, asrRaw);
-  const got = await wordsOf(null, audio, 'fr', () => true, segs);
-  assert.deepEqual(got.map(x => [x.w, +x.s.toFixed(2)]), said.map(x => [x.w, +x.s.toFixed(2)]), 'the times come from the voice');
-  assert.deepEqual(starts, [0, 0, 0, 1.5, 4], 'whole, then together, then one by one');
+  const SR = 100, voice = Float32Array.from({ length: 20 * SR }, (_, i) => .1 * (-1) ** i), said = Array.from({ length: 50 }, (_, i) => w('m' + i, i * .4));
+  let tries = [];
+  const make = listen => new Function('SR', 'listen', fn('spread') + fn('holes') + fn('patchHole') + 'async ' + fn('asrNow') + 'return { asrNow, holes, patchHole };')(SR, listen);
+  const { holes } = make();
+  assert.deepEqual(holes(said, voice), [], 'normal speech has no hole');
+  assert.deepEqual(holes([], new Float32Array(20 * SR)), [], 'silence needs no words');
+  const [gap, ...more] = holes(said.filter(x => x.s < 8 || x.s > 12), voice);
+  assert.ok(!more.length && gap.s <= 8 && gap.s > 5 && gap.e >= 12 && gap.e < 15, '4 s without a word, and a little around it');
+  const deaf = [w('le', 0), w('plus', 4.3), w('grand.', 8.7)];   // made up over the whole stretch
+  const app = ok => make(async (t, audio, mode) => {   // ok(silence put before, in seconds) = this try hears
+    const pad = Math.max(0, audio.findIndex(v => v !== 0)) / SR, late = pad ? 0 : Math.round((20 - audio.length / SR) * 10) / 10; tries.push([pad, late, mode].join());
+    return ok(pad, late, mode) ? said.map(x => ({ ...x, s: x.s + pad - late, e: x.e + pad - late })).filter(x => x.s >= 0) : deaf;
+  }).asrNow(null, voice, 'word', 'fr');
+  let got = await app(pad => pad === .5);
+  assert.deepEqual(got.map(x => [x.w, +x.s.toFixed(2)]), said.map(x => [x.w, +x.s.toFixed(2)]), 'every word, at the time of the voice'); assert.equal(tries.length, 2, 'stops at the first good try');
+  got = await app((p, late) => late === .2); assert.equal(got.length, 49); assert.ok(Math.abs(got[0].s - .4) < .01, 'started later: same times');
+  tries = []; assert.deepEqual(await app(() => false), deaf, 'nothing better: what was heard is kept'); assert.equal(tries.length, 6, 'and it does not try for ever');
+  assert.deepEqual(await make(async (t, audio) => audio.length === voice.length ? deaf : said.map(x => ({ ...x, w: 'le' }))).asrNow(null, voice, 'word', 'fr'), deaf, 'a loop is not speech');
+  const late = said.map(x => x.s < 10 ? x : null).filter(Boolean), { patchHole } = make(), h = holes(late, voice)[0];
+  const full = patchHole(late, h, [{ ...late.findLast(x => (x.s + x.e) / 2 < h.s), s: h.s - .1 }, ...said.filter(x => (x.s + x.e) / 2 >= h.s)]);
+  assert.deepEqual(full.map(x => x.w), said.map(x => x.w), 'no word lost nor doubled at the seam');
 }
 
 // ---- The user's own clips: trimmed where the player is, kept when the list is made again ----
